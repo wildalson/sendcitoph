@@ -1,4 +1,4 @@
-const PREFIX_OPERATOR: Record<string, "Globe" | "Smart" | "DITO"> = {
+export const PREFIX_OPERATOR: Record<string, "Globe" | "Smart" | "DITO"> = {
   "0817": "Globe",
   "0837": "Globe",
   "0838": "Globe",
@@ -81,7 +81,9 @@ function normalizePhilippineNumber(raw: string): string {
   return number;
 }
 
-export function detectPhilippineOperator(raw: string): "Globe" | "Smart" | "DITO" | "Unknown" {
+export function detectPhilippineOperator(
+  raw: string,
+): "Globe" | "Smart" | "DITO" | "Unknown" {
   const number = normalizePhilippineNumber(raw);
   const prefix = number.slice(0, 4);
   return PREFIX_OPERATOR[prefix] ?? "Unknown";

@@ -348,6 +348,7 @@ export async function legacyQueue(user: User, c: Campaign, due: Date) {
 // Accept only after the task and idempotency record commit in one transaction.
 export async function queueA2p(
   owner: number,
+  appId: string,
   credentialHash: string,
   protocol: "HTTP" | "SMPP",
   ip: string,
@@ -367,10 +368,12 @@ export async function queueA2p(
     const [account] = await tx
       .select()
       .from(a2pAccounts)
-      .where(eq(a2pAccounts.owner, owner))
+      .where(and(eq(a2pAccounts.owner, owner), eq(a2pAccounts.systemId, appId)))
       .for("update");
     if (
       !account?.enabled ||
+      account.productType !== "SMS" ||
+      ![protocol, "BOTH"].includes(account.accountType) ||
       !equalCredential(
         protocol === "HTTP" ? account.httpHash : account.smppHash,
         credentialHash,
@@ -399,6 +402,7 @@ export async function queueA2p(
           and(
             eq(a2pRequests.owner, owner),
             eq(a2pRequests.requestKey, requestKey),
+            eq(a2pRequests.appId, appId),
           ),
         );
       if (prior) {
@@ -417,6 +421,7 @@ export async function queueA2p(
         and(
           eq(a2pRequests.owner, owner),
           gte(a2pRequests.createdAt, new Date(Date.now() - 1000)),
+          eq(a2pRequests.appId, appId),
         ),
       );
     if (Number(recent.count) >= account.tps)
@@ -473,17 +478,16 @@ export async function queueA2p(
     if (!w.products.some((p) => p.id === account.product))
       throw new A2pError(422, "Workspace unavailable");
     const task = await enqueue(tx, user, w, c, new Date(), "", id, true);
-    await tx
-      .insert(a2pRequests)
-      .values({
-        id,
-        owner,
-        task: task.id,
-        requestKey,
-        fingerprint,
-        protocol,
-        receiptMode,
-      });
+    await tx.insert(a2pRequests).values({
+      id,
+      owner,
+      task: task.id,
+      appId,
+      requestKey,
+      fingerprint,
+      protocol,
+      receiptMode,
+    });
     return { messageId: id, duplicate: false };
   });
 }
@@ -934,7 +938,12 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       ? await db
           .select()
           .from(a2pAccounts)
-          .where(eq(a2pAccounts.owner, job.owner))
+          .where(
+            and(
+              eq(a2pAccounts.owner, job.owner),
+              eq(a2pAccounts.product, c.product),
+            ),
+          )
       : [];
     // A queued Sandbox campaign stays simulated even if an operator later assigns a live gateway.
     const simulate = sandboxOnly || c.gateway === "test";
@@ -963,6 +972,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         : w.gateways,
     );
     const m = result.messages[0];
+    let sendingAt: Date | null = null;
     let status: "submitted" | "failed" | "simulated" | "unknown" = "failed";
     let messageId: string = randomUUID(),
       reason: string | null = null;
@@ -986,6 +996,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         "Automation paused",
       );
       check(!result.error, result.error);
+      sendingAt = new Date();
       const sent = await submit(m, w, user);
       status = sent.status;
       route = sent.route;
@@ -1006,6 +1017,9 @@ async function dispatch(job: typeof jobs.$inferSelect) {
           productId: c.product,
           recipient: target.number,
           sendResult: status,
+          sendingAt,
+          finishedAt:
+            status === "failed" || status === "simulated" ? new Date() : null,
           messageId,
           failReason: reason,
           cost: status === "submitted" ? user.smsRate : "0",
@@ -1261,6 +1275,7 @@ receipts.post("/receipts/:id", async (req, res) => {
     .update(messageRecordsTable)
     .set({
       sendResult: status,
+      finishedAt: new Date(),
       deliveredAt: status === "delivered" ? new Date() : null,
     })
     .where(

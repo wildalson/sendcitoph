@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
+  { label: "API Management", href: "/admin/applications", icon: Radio },
   { label: "Clients", href: "/admin/clients", icon: Users },
   { label: "SMS Logs", href: "/admin/logs", icon: MessageSquare },
   { label: "Channels", href: "/admin/channels", icon: Radio },

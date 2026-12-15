@@ -7,7 +7,11 @@ import { eq, sql } from "drizzle-orm";
 
 const LEGACY_PASSWORD_SALT = "sms_gateway_salt";
 const TOKEN_TTL = "12h";
-const BCRYPT_ROUNDS = 12;
+export const BCRYPT_ROUNDS = 12;
+export const validNewPassword = (password: unknown): password is string =>
+  typeof password === "string" &&
+  password.length >= 10 &&
+  Buffer.byteLength(password) <= 72;
 
 function tokenSecret() {
   const secret = process.env.AUTH_TOKEN_SECRET || process.env.SESSION_SECRET;
@@ -25,6 +29,8 @@ export function legacyHashPassword(password: string) {
 }
 
 export async function hashPassword(password: string) {
+  if (Buffer.byteLength(password) > 72)
+    throw Error("Password exceeds bcrypt limit");
   return bcrypt.hash(password, BCRYPT_ROUNDS);
 }
 
@@ -34,7 +40,9 @@ export async function verifyPassword(password: string, storedHash: string) {
     storedHash.startsWith("$2b$") ||
     storedHash.startsWith("$2y$")
   ) {
-    return bcrypt.compare(password, storedHash);
+    return (
+      Buffer.byteLength(password) <= 72 && bcrypt.compare(password, storedHash)
+    );
   }
   return storedHash === legacyHashPassword(password);
 }
@@ -130,9 +138,5 @@ export async function requireAdmin(
 }
 
 export function getClientIp(req: Request) {
-  return String(
-    req.headers["x-forwarded-for"] || req.socket.remoteAddress || "",
-  )
-    .split(",")[0]
-    .trim();
+  return req.ip || req.socket.remoteAddress || "";
 }

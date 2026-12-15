@@ -1,8 +1,8 @@
-import { createHash } from "crypto";
+import bcrypt from "bcryptjs";
 import { db, pool, usersTable } from "@workspace/db";
 
 function hashPassword(password: string): string {
-  return createHash("sha256").update(password + "sms_gateway_salt").digest("hex");
+  return bcrypt.hashSync(password, 12);
 }
 
 const users = [
@@ -17,7 +17,8 @@ const users = [
     smsRate: "0.250000",
     emailVerified: true,
     phoneVerified: false,
-    permissions: '{"sendSms":true,"sendBulkSms":true,"uploadContacts":true,"viewDeliveryReports":true,"accessApiCredentials":true,"useSenderId":true,"exportReports":true}',
+    permissions:
+      '{"sendSms":true,"sendBulkSms":true,"uploadContacts":true,"viewDeliveryReports":true,"accessApiCredentials":true,"useSenderId":true,"exportReports":true}',
   },
   ...Array.from({ length: 5 }, (_, i) => ({
     username: `demo${i + 1}`,
@@ -30,13 +31,17 @@ const users = [
     smsRate: "0.250000",
     emailVerified: false,
     phoneVerified: false,
-    permissions: '{"sendSms":true,"sendBulkSms":true,"uploadContacts":false,"viewDeliveryReports":true,"accessApiCredentials":false,"useSenderId":true,"exportReports":true}',
+    permissions:
+      '{"sendSms":true,"sendBulkSms":true,"uploadContacts":false,"viewDeliveryReports":true,"accessApiCredentials":false,"useSenderId":true,"exportReports":true}',
   })),
 ];
 
-await db.insert(usersTable).values(users).onConflictDoUpdate({
-  target: usersTable.username,
-  set: { password: usersTable.password },
-});
+await db
+  .insert(usersTable)
+  .values(users)
+  .onConflictDoUpdate({
+    target: usersTable.username,
+    set: { password: usersTable.password },
+  });
 console.log("Seeded: admin + demo1–demo5");
 await pool.end();

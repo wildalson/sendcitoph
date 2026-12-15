@@ -90,19 +90,29 @@ export default function AdminClientDetail() {
       return;
     }
     setBalanceSaving(true);
-    await fetch(`/api/admin/clients/${id}/balance`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ amount, description: balanceNote || undefined }),
-    });
-    setBalanceSaving(false);
-    setBalanceModal(false);
-    setBalanceAmount("");
-    setBalanceNote("");
-    load();
+    try {
+      const response = await fetch(`/api/admin/clients/${id}/balance`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ amount, description: balanceNote || undefined }),
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        alert(error.error || "Balance adjustment failed");
+        return;
+      }
+      setBalanceModal(false);
+      setBalanceAmount("");
+      setBalanceNote("");
+      load();
+    } catch {
+      alert("Network error. Check the client balance before retrying.");
+    } finally {
+      setBalanceSaving(false);
+    }
   }
 
   if (loading) {
@@ -159,7 +169,7 @@ export default function AdminClientDetail() {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-amber-500/30 text-amber-400 text-xs hover:bg-amber-500/10 transition-colors"
           >
             <DollarSign className="w-3.5 h-3.5" />
-            Adjust Balance
+            Recharge / Adjust Balance (PHP)
           </button>
           <button
             onClick={handleSave}
@@ -478,7 +488,7 @@ export default function AdminClientDetail() {
           <div className="bg-card border border-card-border rounded-lg w-full max-w-sm shadow-xl">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h2 className="text-sm font-semibold text-foreground">
-                Adjust Balance
+                Recharge / Adjust Balance (PHP)
               </h2>
               <button onClick={() => setBalanceModal(false)}>
                 <X className="w-4 h-4 text-muted-foreground" />

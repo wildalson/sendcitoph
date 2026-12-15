@@ -35,7 +35,7 @@ export function startSmppServer() {
     !process.env.ORBIT_SMPP_TLS_CERT
   )
     throw new Error("SMPP requires a valid port and TLS certificate/key");
-  const owners = new Set<number>();
+  const owners = new Set<string>();
   const server = smpp.createServer(
     {
       key: readFileSync(process.env.ORBIT_SMPP_TLS_KEY),
@@ -60,7 +60,7 @@ export function startSmppServer() {
       const disconnect = () => {
         closed = true;
         clearInterval(timer);
-        if (bound) owners.delete(bound.owner);
+        if (bound) owners.delete(bound.systemId);
       };
       session.on("close", disconnect);
       session.socket.setTimeout(75000, () => session.close());
@@ -100,6 +100,7 @@ export function startSmppServer() {
             .where(
               and(
                 eq(a2pRequests.owner, bound.owner),
+                eq(a2pRequests.appId, bound.systemId),
                 eq(a2pRequests.protocol, "SMPP"),
                 gt(a2pRequests.receiptMode, 0),
                 isNull(a2pRequests.receiptSentAt),
@@ -201,12 +202,12 @@ export function startSmppServer() {
               ip,
             );
             if (closed) return;
-            if (owners.has(auth.owner)) {
+            if (owners.has(auth.systemId)) {
               answer(pdu, smpp.ESME_RALYBND);
               session.close();
               return;
             }
-            owners.add(auth.owner);
+            owners.add(auth.systemId);
             bound = auth;
             receiver = pdu.command === "bind_transceiver";
             clearTimeout(bindDeadline);
@@ -237,6 +238,7 @@ export function startSmppServer() {
             }
             const result = await queueA2p(
               auth.owner,
+              auth.systemId,
               auth.hash,
               "SMPP",
               ip,
@@ -253,6 +255,7 @@ export function startSmppServer() {
             const result = await messageStatus(
               auth.owner,
               String(pdu.message_id),
+              auth.systemId,
             );
             answer(pdu, 0, {
               message_id: result.messageId,

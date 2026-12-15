@@ -1,0 +1,19 @@
+[Unit]
+Description=Orbit SMS API and message worker
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=orbitsms
+Group=orbitsms
+WorkingDirectory=/opt/orbitsms/artifacts/api-server
+EnvironmentFile=/etc/orbitsms/api.env
+ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target

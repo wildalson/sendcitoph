@@ -2,13 +2,19 @@ import { randomBytes } from "node:crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { TOTP, Secret } from "otpauth";
 import { seal, open, digest } from "../lib/vault";
-import { policy, requireAuth } from "../lib/auth";
+import { policy, requireAuth, validNewPassword } from "../lib/auth";
+import {
+  emailConfigured,
+  normalizeEmail,
+  issueEmailOtp,
+  consumeEmailOtp,
+} from "../lib/email-otp";
 import { security } from "@workspace/db";
 import { lt, sql } from "drizzle-orm";
 import { can, getClientPermissions } from "@workspace/api-zod/permissions";
 import { Router } from "express";
-import { db, loginAuditTable, otpCodesTable, usersTable } from "@workspace/db";
-import { and, eq, gt } from "drizzle-orm";
+import { db, loginAuditTable, usersTable } from "@workspace/db";
+import { and, eq, or } from "drizzle-orm";
 import { LoginBody, RegisterBody } from "@workspace/api-zod";
 import {
   generateToken,
@@ -81,8 +87,6 @@ async function auditLogin(
   });
 }
 
-const OTP_TTL_MS = 10 * 60 * 1000;
-
 router.post("/auth/login", async (req, res) => {
   const parsed = LoginBody.safeParse(req.body);
   if (!parsed.success) {
@@ -132,42 +136,114 @@ router.post("/auth/login", async (req, res) => {
   res.json({ token, user: formatUser(user) });
 });
 
+router.post("/auth/register/send-otp", async (req, res) => {
+  if (process.env.ENABLE_PUBLIC_REGISTRATION !== "true") {
+    res.sendStatus(403);
+    return;
+  }
+  const email = normalizeEmail(req.body?.email);
+  if (!email) {
+    res.status(400).json({ error: "Enter a valid email" });
+    return;
+  }
+  if (!checkLoginRateLimit("register-ip:" + getClientIp(req))) {
+    res.status(429).json({ error: "Too many verification attempts" });
+    return;
+  }
+  const result = await issueEmailOtp("registration:" + email, email);
+  if (result !== "sent") {
+    res
+      .status(result === "rate" ? 429 : 503)
+      .json({
+        error:
+          result === "rate"
+            ? "Wait one minute before resending"
+            : "Email delivery unavailable",
+      });
+    return;
+  }
+  res.json({ message: "Verification code sent" });
+});
 router.post("/auth/register", async (req, res) => {
   if (process.env.ENABLE_PUBLIC_REGISTRATION !== "true") {
-    res.status(403).json({
-      error:
-        "Public registration is disabled. Please contact the administrator.",
-    });
+    res
+      .status(403)
+      .json({
+        error:
+          "Public registration is disabled. Please contact the administrator.",
+      });
     return;
   }
   const parsed = RegisterBody.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: "Invalid request body" });
+    res.status(400).json({ error: "Invalid registration" });
     return;
   }
-  const { username, password, email, phone } = parsed.data;
-  const existing = await db
-    .select()
-    .from(usersTable)
-    .where(eq(usersTable.username, username));
-  if (existing.length > 0) {
-    res.status(400).json({ error: "Username already taken" });
+  const { password, phone } = parsed.data,
+    username = parsed.data.username.trim(),
+    email = normalizeEmail(parsed.data.email);
+  if (
+    !/^[A-Za-z0-9_.-]{3,40}$/.test(username) ||
+    !email ||
+    !validNewPassword(password)
+  ) {
+    res
+      .status(400)
+      .json({
+        error:
+          "Use a valid email, username (3–40 characters), and password of 10–72 UTF-8 bytes",
+      });
     return;
   }
-  const [user] = await db
-    .insert(usersTable)
-    .values({
-      username,
-      password: await hashPassword(password),
-      email,
-      phone: phone ?? null,
-      role: "client",
-      status: "active",
-      balance: "1000",
-    })
-    .returning();
-  const token = await generateToken(user.id);
-  res.status(201).json({ token, user: formatUser(user) });
+  if (!checkLoginRateLimit("register-confirm:" + getClientIp(req))) {
+    res.sendStatus(429);
+    return;
+  }
+  const result = await db.transaction(async (tx) => {
+    if (!(await consumeEmailOtp(tx, "registration:" + email, req.body.otp)))
+      return { error: "Invalid or expired email verification code" };
+    const [existing] = await tx
+      .select()
+      .from(usersTable)
+      .where(
+        or(
+          sql`lower(${usersTable.username})=${username.toLowerCase()}`,
+          sql`lower(${usersTable.email})=${email}`,
+        ),
+      );
+    if (existing) return { error: "Account already exists. Sign in instead." };
+    const [user] = await tx
+      .insert(usersTable)
+      .values({
+        username,
+        password: await hashPassword(password),
+        email,
+        phone: phone || null,
+        role: "client",
+        status: "active",
+        balance: "0",
+        emailVerified: true,
+        permissions: JSON.stringify({
+          ...getClientPermissions({}),
+          sendSms: false,
+          sendBulkSms: false,
+          accessApiCredentials: false,
+        }),
+      })
+      .onConflictDoNothing()
+      .returning();
+    return user ? { user } : { error: "Account already exists" };
+  });
+  if (!result.user) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res
+    .status(201)
+    .json({
+      token: await generateToken(result.user.id),
+      user: formatUser(result.user),
+    });
 });
 
 router.get("/auth/me", async (req, res) => {
@@ -237,10 +313,8 @@ router.put("/profile", async (req, res) => {
       res.status(400).json({ error: "Current password is incorrect" });
       return;
     }
-    if (newPassword.length < 10) {
-      res
-        .status(400)
-        .json({ error: "New password must be at least 10 characters" });
+    if (!validNewPassword(newPassword)) {
+      res.status(400).json({ error: "New password must be 10–72 UTF-8 bytes" });
       return;
     }
     updates.password = await hashPassword(newPassword);
@@ -262,87 +336,60 @@ router.put("/profile", async (req, res) => {
 router.post("/profile/send-otp", async (req, res) => {
   const user = await getAuthUserFromRequest(req);
   if (!user) {
-    res.status(401).json({ error: "Unauthorized" });
+    res.sendStatus(401);
     return;
   }
-
-  const { type } = req.body;
-  if (type !== "email" && type !== "phone") {
-    res.status(400).json({ error: "type must be 'email' or 'phone'" });
+  if (req.body.type !== "email") {
+    res
+      .status(503)
+      .json({ error: "Phone verification provider not configured" });
     return;
   }
-  if (type === "email" && !user.email) {
-    res.status(400).json({ error: "No email on file" });
+  const email = normalizeEmail(user.email);
+  if (!email) {
+    res.sendStatus(400);
     return;
   }
-  if (type === "phone" && !user.phone) {
-    res.status(400).json({ error: "Add a phone number first" });
+  const result = await issueEmailOtp(`profile:${user.id}:${email}`, email);
+  if (result !== "sent") {
+    res
+      .status(result === "rate" ? 429 : 503)
+      .json({ error: "Email verification unavailable or recently requested" });
     return;
   }
-
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-
-  await db
-    .delete(otpCodesTable)
-    .where(
-      and(eq(otpCodesTable.userId, user.id), eq(otpCodesTable.type, type)),
-    );
-  await db
-    .insert(otpCodesTable)
-    .values({ userId: user.id, type, code, expiresAt });
-
-  // TODO: send via email/SMS service
-  const destination = type === "email" ? user.email : user.phone;
-  res.json({ message: `Verification code sent to ${destination}` });
+  res.json({ message: "Verification code sent" });
 });
-
 router.post("/profile/verify-otp", async (req, res) => {
   const user = await getAuthUserFromRequest(req);
   if (!user) {
-    res.status(401).json({ error: "Unauthorized" });
+    res.sendStatus(401);
     return;
   }
-
-  const { type, otp } = req.body;
-  if (!type || !otp) {
-    res.status(400).json({ error: "type and otp are required" });
+  if (req.body.type !== "email") {
+    res.sendStatus(503);
     return;
   }
-
-  const now = new Date();
-  const [stored] = await db
-    .select()
-    .from(otpCodesTable)
-    .where(
-      and(
-        eq(otpCodesTable.userId, user.id),
-        eq(otpCodesTable.type, type),
-        gt(otpCodesTable.expiresAt, now),
-      ),
-    );
-
-  if (!stored) {
-    res
-      .status(400)
-      .json({ error: "No valid OTP found. Please request a new code." });
+  const result = await db.transaction(async (tx) => {
+    if (
+      !(await consumeEmailOtp(
+        tx,
+        `profile:${user.id}:${normalizeEmail(user.email)}`,
+        req.body.otp,
+      ))
+    )
+      return null;
+    const [updated] = await tx
+      .update(usersTable)
+      .set({ emailVerified: true })
+      .where(and(eq(usersTable.id, user.id), eq(usersTable.email, user.email)))
+      .returning();
+    return updated;
+  });
+  if (!result) {
+    res.status(400).json({ error: "Invalid or expired code" });
     return;
   }
-  if (stored.code !== String(otp).trim()) {
-    res.status(400).json({ error: "Incorrect code. Please try again." });
-    return;
-  }
-
-  await db.delete(otpCodesTable).where(eq(otpCodesTable.id, stored.id));
-
-  const field =
-    type === "email" ? { emailVerified: true } : { phoneVerified: true };
-  const [updated] = await db
-    .update(usersTable)
-    .set(field)
-    .where(eq(usersTable.id, user.id))
-    .returning();
-  res.json(formatUser(updated));
+  res.json({ message: "Email verified", user: formatUser(result) });
 });
 
 async function lookup(value: string) {
@@ -390,7 +437,7 @@ async function secondFactor(
 const googleKeys = createRemoteJWKSet(
   new URL("https://www.googleapis.com/oauth2/v3/certs"),
 );
-async function googleSubject(token: string) {
+async function googleIdentity(token: string) {
   if (!process.env.GOOGLE_CLIENT_ID) return;
   try {
     const { payload } = await jwtVerify(token, googleKeys, {
@@ -399,28 +446,101 @@ async function googleSubject(token: string) {
       algorithms: ["RS256"],
       requiredClaims: ["exp", "sub"],
     });
-    return payload.sub;
+    return payload;
   } catch {
     return;
   }
 }
+async function googleSubject(token: string) {
+  return (await googleIdentity(token))?.sub;
+}
 router.get("/auth/options", (_, res) => {
+  const nonce = randomBytes(24).toString("base64url");
+  res.cookie("orbit_google_nonce", nonce, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/api/auth/google",
+    maxAge: 10 * 60 * 1000,
+  });
+  res.set("Cache-Control", "no-store");
   res.json({
     google: process.env.GOOGLE_CLIENT_ID,
-    register: process.env.ENABLE_PUBLIC_REGISTRATION === "true",
+    register:
+      process.env.ENABLE_PUBLIC_REGISTRATION === "true" && emailConfigured(),
+    googleNonce: nonce,
   });
 });
 router.post("/auth/google", async (req, res) => {
-  const sub = await googleSubject(req.body.credential);
+  const identity = await googleIdentity(req.body.credential);
+  const nonce = req.headers.cookie
+    ?.split(";")
+    .map((x) => x.trim())
+    .find((x) => x.startsWith("orbit_google_nonce="))
+    ?.split("=")[1];
+  const sub = identity?.sub;
+  if (!nonce || identity?.nonce !== nonce) {
+    res
+      .status(401)
+      .json({ error: "Google sign-in expired; reload and try again" });
+    return;
+  }
   if (!sub || !checkLoginRateLimit("google:" + sub)) {
     res.sendStatus(401);
     return;
   }
-  const [row] = await db
+  let [row] = await db
     .select()
     .from(security)
     .innerJoin(usersTable, eq(usersTable.id, security.owner))
     .where(eq(security.google, sub));
+  if (
+    !row &&
+    process.env.ENABLE_PUBLIC_REGISTRATION === "true" &&
+    identity?.email_verified === true
+  ) {
+    const email = normalizeEmail(identity.email);
+    const authoritative =
+      email.endsWith("@gmail.com") || typeof identity.hd === "string";
+    if (email && authoritative) {
+      const created = await db.transaction(async (tx) => {
+        const [existing] = await tx
+          .select()
+          .from(usersTable)
+          .where(sql`lower(${usersTable.email})=${email}`);
+        if (existing) return null;
+        const [u] = await tx
+          .insert(usersTable)
+          .values({
+            username: "google_" + randomBytes(8).toString("hex"),
+            email,
+            password: await hashPassword(randomBytes(32).toString("base64url")),
+            emailVerified: true,
+            role: "client",
+            balance: "0",
+            permissions: JSON.stringify({
+              ...getClientPermissions({}),
+              sendSms: false,
+              sendBulkSms: false,
+              accessApiCredentials: false,
+            }),
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (!u) return null;
+        await tx.insert(security).values({ owner: u.id, google: sub });
+        return u;
+      });
+      if (created) {
+        const [linked] = await db
+          .select()
+          .from(security)
+          .innerJoin(usersTable, eq(usersTable.id, security.owner))
+          .where(eq(security.google, sub));
+        row = linked;
+      }
+    }
+  }
   if (!row || row.users.status !== "active") {
     res.status(401).json({ error: "Link Google in Account security first" });
     return;
@@ -435,6 +555,7 @@ router.post("/auth/google", async (req, res) => {
       .json({ error: "Enter a fresh authenticator code", mfa: true });
     return;
   }
+  res.clearCookie("orbit_google_nonce", { path: "/api/auth/google" });
   await auditLogin(req, row.users.username, true, row.users);
   res.json({
     token: await generateToken(row.users.id, settings),

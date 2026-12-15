@@ -1,4 +1,5 @@
 import { getClientPermissions } from "@workspace/api-zod/permissions";
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import {
   db,
@@ -16,7 +17,7 @@ import {
   chargeDeliveredRecords,
   refreshTaskCounters,
 } from "../lib/delivery-charging";
-import { hashPassword, requireAdmin } from "../lib/auth";
+import { hashPassword, requireAdmin, validNewPassword } from "../lib/auth";
 
 const router = Router();
 
@@ -122,8 +123,12 @@ router.post("/admin/clients", async (req, res) => {
     smppPassword,
     httpApiKey,
   } = req.body;
-  if (!username || !email || !password) {
-    res.status(400).json({ error: "username, email, password are required" });
+  if (!username || !email || !validNewPassword(password)) {
+    res
+      .status(400)
+      .json({
+        error: "Username, email and password (10–72 UTF-8 bytes) are required",
+      });
     return;
   }
 
@@ -257,7 +262,13 @@ router.put("/admin/clients/:id", async (req, res) => {
   if (status !== undefined) updates.status = status;
   if (permissions !== undefined)
     updates.permissions = JSON.stringify(getClientPermissions(permissions));
-  if (password) updates.password = await hashPassword(password);
+  if (password) {
+    if (!validNewPassword(password)) {
+      res.status(400).json({ error: "Password must be 10–72 UTF-8 bytes" });
+      return;
+    }
+    updates.password = await hashPassword(password);
+  }
   if (smppHost !== undefined) updates.smppHost = smppHost || null;
   if (smppPort !== undefined) updates.smppPort = smppPort || null;
   if (smppSystemId !== undefined) updates.smppSystemId = smppSystemId || null;
@@ -298,47 +309,78 @@ router.post("/admin/clients/:id/balance", async (req, res) => {
   const adminId = await requireAdmin(req, res);
   if (!adminId) return;
 
-  const id = parseInt(req.params.id);
-  const { amount, description } = req.body;
-  if (typeof amount !== "number") {
+  const id = Number(req.params.id),
+    { amount, description } = req.body ?? {};
+  if (
+    !Number.isSafeInteger(id) ||
+    id < 1 ||
+    typeof amount !== "number" ||
+    !Number.isFinite(amount) ||
+    amount === 0 ||
+    Math.abs(amount) > 100000000 ||
+    Math.abs(Math.round(amount * 10000) - amount * 10000) > 0.0001
+  ) {
     res
       .status(400)
-      .json({ error: "amount required (number, can be negative to deduct)" });
+      .json({ error: "Enter a non-zero PHP amount with up to 4 decimals" });
     return;
   }
-
-  const [user] = await db
-    .select()
-    .from(usersTable)
-    .where(eq(usersTable.id, id));
-  if (!user) {
-    res.status(404).json({ error: "Client not found" });
+  const result = await db.transaction(async (tx) => {
+    const [client] = await tx
+      .select()
+      .from(usersTable)
+      .where(and(eq(usersTable.id, id), eq(usersTable.role, "client")))
+      .for("update");
+    if (!client) return { error: "Client not found", status: 404 };
+    if (Number(client.balance) + amount < 0)
+      return { error: "Insufficient balance for deduction", status: 422 };
+    let [wallet] = await tx
+      .select()
+      .from(productsTable)
+      .where(
+        and(
+          eq(productsTable.userId, id),
+          eq(productsTable.name, "Account wallet"),
+        ),
+      )
+      .limit(1);
+    if (!wallet)
+      [wallet] = await tx
+        .insert(productsTable)
+        .values({
+          userId: id,
+          name: "Account wallet",
+          spid: randomUUID(),
+          type: "WS",
+        })
+        .returning();
+    const [updated] = await tx
+      .update(usersTable)
+      .set({ balance: sql`${usersTable.balance}+${String(amount)}::numeric` })
+      .where(eq(usersTable.id, id))
+      .returning();
+    await tx
+      .update(productsTable)
+      .set({
+        balance: sql`${productsTable.balance}+${String(amount)}::numeric`,
+      })
+      .where(eq(productsTable.id, wallet.id));
+    await tx
+      .insert(billingRecordsTable)
+      .values({
+        productId: wallet.id,
+        type: amount > 0 ? "recharge" : "sms",
+        amount: String(Math.abs(amount)),
+        messageCount: 0,
+        description: `${amount > 0 ? "Admin recharge" : "Admin deduction"} (PHP; admin #${adminId})${typeof description === "string" && description.trim() ? ": " + description.trim().slice(0, 300) : ""}`,
+      });
+    return { balance: Number(updated.balance) };
+  });
+  if ("error" in result) {
+    res.status(result.status ?? 400).json({ error: result.error });
     return;
   }
-
-  const newBalance = Number(user.balance) + amount;
-  const [updated] = await db
-    .update(usersTable)
-    .set({ balance: String(Math.max(0, newBalance)) })
-    .where(eq(usersTable.id, id))
-    .returning();
-
-  const products = await db.select().from(productsTable).limit(1);
-  if (products.length > 0) {
-    await db.insert(billingRecordsTable).values({
-      productId: products[0].id,
-      type: amount >= 0 ? "recharge" : "sms",
-      amount: String(Math.abs(amount)),
-      messageCount: 0,
-      description:
-        description ??
-        (amount >= 0
-          ? `Admin top-up for ${user.username}`
-          : `Admin deduction for ${user.username}`),
-    });
-  }
-
-  res.json({ balance: Number(updated.balance) });
+  res.json(result);
 });
 
 // Admin channels CRUD

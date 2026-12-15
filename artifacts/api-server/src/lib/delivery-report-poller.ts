@@ -103,12 +103,10 @@ export async function pollDeliveryReports() {
               password: apiSecret,
               appId,
             },
-            group
-              .slice(0, 50)
-              .map((r) => ({
-                messageId: r.record.messageId,
-                senderId: r.sender ?? "",
-              })),
+            group.slice(0, 50).map((r) => ({
+              messageId: r.record.messageId,
+              senderId: r.sender ?? "",
+            })),
           );
         } else {
           if (!appId || !apiKey || !apiSecret) continue;
@@ -140,6 +138,11 @@ export async function pollDeliveryReports() {
           .update(messageRecordsTable)
           .set({
             sendResult: report.sendResult,
+            finishedAt:
+              report.sendResult === "delivered" ||
+              report.sendResult === "failed"
+                ? (report.deliveredAt ?? new Date())
+                : null,
             deliveredAt: report.deliveredAt,
             failReason: report.failReason,
           })

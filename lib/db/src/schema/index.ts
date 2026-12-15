@@ -10,3 +10,4 @@ export * from "./otp_codes";
 export * from "./studio";
 
 export * from "./a2p";
+export * from "./registration";

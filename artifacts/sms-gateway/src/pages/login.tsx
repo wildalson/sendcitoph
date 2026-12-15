@@ -26,9 +26,11 @@ export async function api(path: string, token?: string | null, data?: unknown) {
 }
 export function Google({
   client,
+  nonce,
   onToken,
 }: {
   client: string;
+  nonce?: string;
   onToken: (token: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -42,6 +44,7 @@ export function Google({
       const google = (window as any).google.accounts.id;
       google.initialize({
         client_id: client,
+        ...(nonce ? { nonce } : {}),
         callback: (data: { credential: string }) =>
           callback.current(data.credential),
       });
@@ -52,7 +55,7 @@ export function Google({
     };
     document.head.append(script);
     return () => script.remove();
-  }, [client]);
+  }, [client, nonce]);
   return <div className="flex justify-center" ref={ref} />;
 }
 export default function Login() {
@@ -63,6 +66,7 @@ export default function Login() {
   const [options, setOptions] = useState<{
     google?: string;
     register?: boolean;
+    googleNonce?: string;
   }>({});
   const [mode, setMode] = useState("login");
   const [show, setShow] = useState(false);
@@ -107,6 +111,18 @@ export default function Login() {
         setGoogle(credential);
         setMfa(true);
       }
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function requestOtp() {
+    const email = new FormData(form.current!).get("email");
+    setBusy(true);
+    try {
+      const r = await api("auth/register/send-otp", null, { email });
+      setNotice(r.message);
+    } catch (e: any) {
+      setNotice(e.message);
     } finally {
       setBusy(false);
     }
@@ -166,6 +182,18 @@ export default function Login() {
                   <label>
                     {t("Email|邮箱")}
                     <input type="email" name="email" required />
+                  </label>
+                  <button type="button" disabled={busy} onClick={requestOtp}>
+                    {t("Send email OTP|发送邮箱验证码")}
+                  </button>
+                  <label>
+                    {t("Email OTP|邮箱验证码")}
+                    <input
+                      name="otp"
+                      pattern="[0-9]{6}"
+                      autoComplete="one-time-code"
+                      required
+                    />
                   </label>
                   <label>
                     {t("Mobile (optional)|手机（可选）")}
@@ -238,7 +266,11 @@ export default function Login() {
             <ArrowRight size={19} />
           </button>
           {signing && options.google && !google && (
-            <Google client={options.google} onToken={submit} />
+            <Google
+              client={options.google}
+              nonce={options.googleNonce}
+              onToken={submit}
+            />
           )}
           {(!signing || google || options.register) && (
             <button

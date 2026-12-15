@@ -7,7 +7,7 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { LanguageProvider } from "@/hooks/useLang";
 import Layout from "@/components/Layout";
 import AdminLayout from "@/components/AdminLayout";
-import IntegrationPage from "@/pages/integration";
+import IntegrationPage, { AdminApplications } from "@/pages/integration";
 import LoginPage from "@/pages/login";
 import DashboardPage from "@/pages/dashboard";
 import TasksPage from "@/pages/tasks";
@@ -98,6 +98,10 @@ function Router() {
       />
       {/* Admin routes */}
       <Route
+        path="/admin/applications"
+        component={() => <AdminRoute component={AdminApplications} />}
+      />
+      <Route
         path="/admin"
         component={() => <AdminRoute component={AdminDashboard} />}
       />
@@ -134,8 +138,19 @@ function Router() {
         path="/studio/:page"
         component={() => <ProtectedRoute component={Studio} />}
       />
-      <Route path="/" component={() => <ProtectedRoute component={DashboardPage} />} />
-      <Route path="/integration" component={() => <ProtectedRoute permission="accessApiCredentials" component={IntegrationPage} />} />
+      <Route
+        path="/"
+        component={() => <ProtectedRoute component={DashboardPage} />}
+      />
+      <Route
+        path="/integration"
+        component={() => (
+          <ProtectedRoute
+            permission="accessApiCredentials"
+            component={IntegrationPage}
+          />
+        )}
+      />
       <Route
         path="/overview"
         component={() => <ProtectedRoute component={DashboardPage} />}
