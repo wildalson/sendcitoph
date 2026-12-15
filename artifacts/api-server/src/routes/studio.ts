@@ -32,7 +32,7 @@ import {
   type Gateway,
 } from "@workspace/api-zod/studio";
 import { open, seal, digest } from "../lib/vault";
-import { sendMessagesOverLaafficHttp } from "../lib/laaffic-reports";
+import { GatewayError, providerRoute, verifyHost } from "../lib/provider-route";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
   refreshTaskCounters,
@@ -89,31 +89,22 @@ async function workspace(tx: Tx, user: User) {
     .select()
     .from(connections)
     .where(eq(connections.owner, owner));
-  const gateways = saved.map((g) => gatewaySchema.parse(g.data));
+  // Keep historical connections for receipt reconciliation only.
+  const gateways = saved
+    .map((g) => gatewaySchema.parse(g.data))
+    .filter((g) => g.protocol === "SMPP" || g.protocol === "HTTPS");
   const base: Gateway = {
     id: "test",
     name: "Sandbox",
     host: "",
     port: 443,
-    protocol: "Laaffic",
+    protocol: "HTTPS",
     countries: "ALL",
     rate: 0,
     sender: "",
     priority: 100,
     enabled: true,
   };
-  if (
-    saved.length === 0 &&
-    user.httpApiKey &&
-    user.smppSystemId &&
-    user.smppPassword
-  )
-    gateways.push({
-      ...base,
-      id: "account",
-      name: "Account · Laaffic",
-      rate: Number(user.smsRate),
-    });
   gateways.push(base);
   const products = await tx
     .select()
@@ -292,27 +283,6 @@ router.get("/studio", async (req, res) => {
     }),
   );
 });
-function verifyHost(g: Gateway) {
-  if (g.protocol === "Laaffic") return;
-  const host =
-    g.protocol === "HTTPS"
-      ? new URL(g.host)
-      : new URL("smpp://" + g.host + ":" + g.port);
-  check(
-    !host.username &&
-      !host.password &&
-      !host.search &&
-      !host.hash &&
-      (g.protocol === "HTTPS"
-        ? host.protocol === "https:"
-        : host.hostname === g.host),
-    "Invalid endpoint",
-  );
-  check(
-    (process.env.ORBIT_GATEWAY_HOSTS || "").split(",").includes(host.host),
-    "Administrator must allow this host and port in ORBIT_GATEWAY_HOSTS",
-  );
-}
 async function enqueue(
   tx: Tx,
   user: User,
@@ -686,26 +656,39 @@ router.post("/studio", async (req, res) => {
           break;
         }
         case "Gateway": {
-          const g = gatewaySchema.parse(data);
-          verifyHost(g);
+          const g = providerRoute(data, w.gateways, sandboxOnly);
           const existing = w.saved.find((x) => x.id === g.id);
-          if (g.protocol === "SMPP" && g.smppTls === undefined)
-            g.smppTls =
-              existing && gatewaySchema.parse(existing.data).protocol === "SMPP"
-                ? (gatewaySchema.parse(existing.data).smppTls ?? false)
-                : true;
           const credentials = req.body.credentials;
           if (credentials)
             check(
               typeof credentials.key === "string" &&
-                credentials.key.length > 0 &&
+                credentials.key.trim().length > 0 &&
                 typeof credentials.password === "string" &&
                 credentials.password.length > 0 &&
-                (g.protocol !== "Laaffic" || credentials.app),
-              "Missing credentials",
+                (credentials.app === undefined ||
+                  typeof credentials.app === "string"),
+              "Enter both the login and password for the gateway.",
             );
-          const secret = credentials ? seal(credentials) : existing?.secret;
-          check(secret, "Missing credentials");
+          let secret = existing?.secret;
+          if (credentials) {
+            const prior = existing && gatewaySchema.parse(existing.data);
+            const same =
+              prior &&
+              prior.host === g.host &&
+              prior.protocol === g.protocol &&
+              prior.port === g.port;
+            // Keep existing callback authentication when rotating a login on
+            // the same route. Never copy credentials to a new endpoint.
+            const receipt =
+              same && existing ? open(existing.secret).receipt : undefined;
+            secret = seal({
+              key: credentials.key.trim(),
+              password: credentials.password,
+              app: credentials.app?.trim() ?? "",
+              receipt,
+            });
+          }
+          check(secret, "Enter the gateway credentials.");
           if (existing) {
             const previous = gatewaySchema.parse(existing.data);
             if (
@@ -941,7 +924,9 @@ router.post("/studio", async (req, res) => {
   } catch (e: any) {
     res.status(e instanceof Forbidden ? 403 : 400).json({
       error:
-        e instanceof InputError || e instanceof Forbidden
+        e instanceof InputError ||
+        e instanceof GatewayError ||
+        e instanceof Forbidden
           ? e.message
           : e.issues?.[0]
             ? e.issues[0].path.join(".") + " · " + e.issues[0].message
@@ -954,7 +939,6 @@ type Message = ReturnType<typeof plan>["messages"][number];
 async function submit(
   m: Message,
   w: Workspace,
-  user: User,
   attemptId: string,
   noteRoute: (route: Message["routes"][number]) => Promise<void>,
 ) {
@@ -968,14 +952,7 @@ async function submit(
         status: "simulated" as const,
       };
     verifyHost(g);
-    const credentials =
-      g.id === "account"
-        ? {
-            app: user.httpApiKey,
-            key: user.smppSystemId,
-            password: user.smppPassword,
-          }
-        : open(w.saved.find((x) => x.id === g.id)!.secret);
+    const credentials = open(w.saved.find((x) => x.id === g.id)!.secret);
     const input = {
       recipient: m.recipient.replace(/^\+/, ""),
       content: m.content,
@@ -1010,27 +987,17 @@ async function submit(
         status: "submitted" as const,
       };
     }
-    const [result] =
-      g.protocol === "Laaffic"
-        ? await sendMessagesOverLaafficHttp(
-            {
-              appId: credentials.app,
-              apiKey: credentials.key,
-              apiSecret: credentials.password,
-            },
-            [input],
-          )
-        : await sendMessagesOverSmpp(
-            {
-              host: g.host,
-              port: g.port,
-              systemId: credentials.key,
-              smppTls: g.smppTls,
-              password: credentials.password,
-              appId: credentials.app,
-            },
-            [input],
-          );
+    const [result] = await sendMessagesOverSmpp(
+      {
+        host: g.host,
+        port: g.port,
+        systemId: credentials.key,
+        smppTls: g.smppTls,
+        password: credentials.password,
+        appId: credentials.app,
+      },
+      [input],
+    );
     if (
       result?.status === "submitted" &&
       result.messageId &&
@@ -1163,28 +1130,26 @@ async function dispatch(job: typeof jobs.$inferSelect) {
           .set({ gateway: "test", sender: m.routes[0].sender })
           .where(eq(details.record, record.id));
       } else {
-        const sent = await submit(m, w, user, attemptId, async (route) => {
+        const sent = await submit(m, w, attemptId, async (route) => {
           await db.transaction(async (tx) => {
-            if (route.g.id !== "account") {
-              const [active] = await tx
-                .select()
-                .from(connections)
-                .where(
-                  and(
-                    eq(connections.id, route.g.id),
-                    eq(connections.owner, job.owner),
-                  ),
-                )
-                .for("share");
-              const old = w.saved.find((s) => s.id === route.g.id);
-              check(
-                active &&
-                  old &&
-                  active.secret === old.secret &&
-                  JSON.stringify(active.data) === JSON.stringify(old.data),
-                "Route changed before submission",
-              );
-            }
+            const [active] = await tx
+              .select()
+              .from(connections)
+              .where(
+                and(
+                  eq(connections.id, route.g.id),
+                  eq(connections.owner, job.owner),
+                ),
+              )
+              .for("share");
+            const old = w.saved.find((s) => s.id === route.g.id);
+            check(
+              active &&
+                old &&
+                active.secret === old.secret &&
+                JSON.stringify(active.data) === JSON.stringify(old.data),
+              "Route changed before submission",
+            );
             await tx
               .update(details)
               .set({
@@ -1204,7 +1169,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       }
     } catch (e) {
       failed++;
-      if (e instanceof InputError) {
+      if (e instanceof InputError || e instanceof GatewayError) {
         resultStatus = "failed";
         reason = e.message;
       } else {

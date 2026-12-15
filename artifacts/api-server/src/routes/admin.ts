@@ -834,7 +834,7 @@ router.get("/admin/records", async (req, res) => {
       clientCompany: r.clientCompany ?? "",
       taskName: r.taskName ?? "—",
       messageContent: r.messageContent ?? "",
-      senderId: r.senderId || "Laaffic default",
+      senderId: r.senderId || "Aggregator default",
       productName: r.productName ?? "",
       operator: detectPhilippineOperator(r.record.recipient),
       recipient: r.record.recipient,

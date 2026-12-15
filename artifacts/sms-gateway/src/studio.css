@@ -364,11 +364,6 @@ summary {
   color: #5b21b6;
   background: #ede9fe;
 }
-.studio .tags button {
-  font-size: 12px;
-  padding: 4px 9px;
-  min-height: 28px;
-}
 .studio .chart {
   position: relative;
   margin: 22px 0 10px;

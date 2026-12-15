@@ -51,6 +51,12 @@ export default function AdminClientDetail() {
     load();
   }, [id, token]);
 
+  useEffect(() => {
+    if (!loading && new URLSearchParams(window.location.search).get("edit") === "rate") {
+      document.getElementById("client-sms-rate")?.focus();
+    }
+  }, [loading]);
+
   async function handleSave() {
     setSaving(true);
     setSaveMsg("");
@@ -204,10 +210,12 @@ export default function AdminClientDetail() {
             ))}
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">
-                  SMS rate (₱/segment)
+                <label htmlFor="client-sms-rate" className="block text-xs font-medium text-muted-foreground mb-1">
+                  Client SMS rate (₱/segment)
                 </label>
                 <input
+                  id="client-sms-rate"
+                  min="0"
                   type="number"
                   step="0.000001"
                   value={client.smsRate}
@@ -291,10 +299,8 @@ export default function AdminClientDetail() {
           <h2 className="text-sm font-semibold">Upstream provider routes</h2>
         </div>
         <p className="text-xs text-muted-foreground">
-          Configure the supplier's HTTPS, SMPP, or Laaffic connection here.
-          Credentials stay with SendcitoPH; clients use the separately
-          provisioned API or portal. Existing legacy Laaffic settings are
-          preserved until a dedicated provider route is added.
+          Connect this client to an SMPP or HTTPS aggregator. The aggregator
+          sets the default sender. Client pricing is managed in Account Details.
         </p>
         <Link
           href={`/admin/clients/${id}/studio/gateways`}

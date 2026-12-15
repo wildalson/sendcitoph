@@ -370,34 +370,6 @@ function Body({
           onChange={(e) => change(e.target.value)}
         />
       </label>
-      <div className="row tags">
-        {[...fields, "STOP"].map((key) => (
-          <button
-            key={key}
-            type="button"
-            onClick={() => {
-              const el = ref.current!;
-              const insert =
-                key === "STOP" ? " Reply STOP to opt out." : "{{" + key + "}}";
-              const next =
-                value.slice(0, el.selectionStart) +
-                insert +
-                value.slice(el.selectionEnd);
-              if (characterCount(next) <= SMS_CHARACTER_LIMIT)
-                el.setRangeText(
-                  insert,
-                  el.selectionStart,
-                  el.selectionEnd,
-                  "end",
-                );
-              change(next);
-              el.focus();
-            }}
-          >
-            + {key}
-          </button>
-        ))}
-      </div>
       <div className="grid gap-1">
         <small id="message-limit">
           {t(
@@ -778,7 +750,7 @@ function Compose(p: Props) {
   );
   const senderLabel =
     (actualSenders.length ? actualSenders : assigned).join(", ") ||
-    t("No Sender ID assigned|尚未分配发送方");
+    t("Set by aggregator|由聚合商设置");
   const previewSender =
     !first && current.gateway === "test" && assigned.length === 1
       ? assigned[0]
@@ -786,7 +758,7 @@ function Compose(p: Props) {
         t(
           current.gateway === "test"
             ? "Simulation|模拟"
-            : "Provider default|供应商默认",
+            : "Aggregator default|聚合商默认",
         );
   const carrierCounts = new Map<string, number>();
   for (const { recipient } of messages) {
@@ -893,7 +865,11 @@ function Compose(p: Props) {
             </div>
             <small className="flex items-center gap-1.5">
               <ShieldCheck size={15} />{" "}
-              {t("Set by your administrator|由管理员设置")}
+              {t(
+                assigned.length
+                  ? "Approved by your administrator|由管理员批准"
+                  : "Assigned at delivery|发送时分配",
+              )}
             </small>
           </div>
           <fieldset className="sendTiming">
@@ -2069,121 +2045,145 @@ function Dashboard(p: Props) {
 function liveOptions(p: Props): [string, string][] {
   return p.gateways.filter((g) => g.id !== "test").map((g) => [g.id, g.name]);
 }
+function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
+  const { t } = p;
+  const [protocol, setProtocol] = useState(
+    gateway?.protocol === "HTTPS" ? "HTTPS" : "SMPP",
+  );
+  const smpp = protocol === "SMPP";
+  const existing = gateway?.protocol === protocol ? gateway : undefined;
+  return (
+    <Editor
+      title={gateway ? "Edit gateway|编辑网关" : "Add gateway|添加网关"}
+      submit={(values) => {
+        const host = values.host.trim();
+        const port = smpp ? Number(values.port) : undefined;
+        const changed =
+          !existing ||
+          existing.host !== host ||
+          (smpp && existing.port !== port);
+        if (
+          (changed || values.key || values.password || values.app) &&
+          (!values.key.trim() || !values.password)
+        ) {
+          p.notice(
+            t(
+              smpp
+                ? "Enter the system ID and password together.|请同时输入系统 ID 和密码。"
+                : "Enter the API key and secret together.|请同时输入 API 密钥和密文。",
+            ),
+          );
+          return;
+        }
+        p.act("Gateway", {
+          data: {
+            id: gateway?.id ?? crypto.randomUUID(),
+            protocol,
+            host,
+            port,
+            enabled: gateway?.enabled ?? !p.sandboxOnly,
+          },
+          credentials: values.key
+            ? {
+                key: values.key.trim(),
+                password: values.password,
+                app: values.app.trim(),
+              }
+            : undefined,
+        });
+      }}
+    >
+      <div className="line">
+        <div
+          className="sendOptions"
+          role="group"
+          aria-label={t("Protocol|协议")}
+        >
+          {(["SMPP", "HTTPS"] as const).map((option) => (
+            <button
+              key={option}
+              type="button"
+              className="min-w-20"
+              aria-pressed={protocol === option}
+              onClick={() => setProtocol(option)}
+            >
+              {option}
+            </button>
+          ))}
+        </div>
+        {smpp && (
+          <small className="inline-flex items-center gap-1.5">
+            <ShieldCheck size={15} />
+            {existing && !existing.smppTls
+              ? t("Private network|专用网络")
+              : t("TLS with certificate verification|TLS 证书验证")}
+          </small>
+        )}
+      </div>
+      <div className="stack" key={protocol}>
+        {smpp ? (
+          <div className="pair">
+            <Field label="Host|主机" id="host" value={existing?.host} />
+            <label>
+              {t("Port|端口")}
+              <input
+                name="port"
+                type="number"
+                required
+                min={1}
+                max={65535}
+                defaultValue={existing?.port ?? 2775}
+              />
+            </label>
+          </div>
+        ) : (
+          <Field
+            label="HTTPS URL|HTTPS 地址"
+            id="host"
+            type="url"
+            value={existing?.host}
+          />
+        )}
+        <div className="pair">
+          <Field
+            label={smpp ? "System ID|系统 ID" : "API key|API 密钥"}
+            id="key"
+            type="password"
+            optional={!!existing}
+          />
+          <Field
+            label={smpp ? "Password|密码" : "API secret|API 密文"}
+            id="password"
+            type="password"
+            optional={!!existing}
+          />
+        </div>
+        <Field label="App ID (optional)|应用 ID（选填）" id="app" optional />
+        {existing && (
+          <small>
+            {t(
+              "Leave all credential fields blank to keep the saved login.|保留原凭据时，请将所有凭据字段留空。",
+            )}
+          </small>
+        )}
+      </div>
+      {p.sandboxOnly && (
+        <small className="flex items-start gap-2 rounded-lg bg-violet-50 p-3">
+          <ShieldCheck className="shrink-0 mt-0.5" size={16} />
+          {t(
+            "Simulation mode saves the settings without connecting to the aggregator.|模拟模式只保存设置，不会连接聚合商。",
+          )}
+        </small>
+      )}
+    </Editor>
+  );
+}
 function Connections(p: Props) {
   const { t, state } = p;
   const { user } = useAuth();
   const senderAllowed = !!user && can(user, "useSenderId");
   function gateway(g?: Gateway) {
-    p.edit(
-      <Editor
-        title="Gateway|网关"
-        submit={(v) =>
-          p.act("Gateway", {
-            data: {
-              ...v,
-              id: g?.id ?? crypto.randomUUID(),
-              enabled: g?.enabled ?? true,
-              smppTls: v.protocol === "SMPP" ? v.smppTls === "true" : undefined,
-            },
-            credentials:
-              v.key || v.password || v.app || v.receipt
-                ? {
-                    key: v.key,
-                    password: v.password,
-                    app: v.app,
-                    receipt: v.receipt,
-                  }
-                : undefined,
-          })
-        }
-      >
-        <div className="pair">
-          <Field label="Name|名称" id="name" value={g?.name} />
-          <Field
-            label="Protocol|协议"
-            id="protocol"
-            options={["Laaffic", "SMPP", "HTTPS"]}
-            value={g?.protocol}
-          />
-          <Field
-            label="Host or HTTPS URL|主机或 HTTPS 地址"
-            id="host"
-            optional
-            value={g?.host}
-          />
-          <Field
-            label="SMPP port|SMPP 端口"
-            id="port"
-            type="number"
-            value={g?.port ?? 3550}
-          />
-          <Field
-            label="SMPP transport|SMPP 传输"
-            id="smppTls"
-            options={[
-              ["true", t("TLS with certificate verification|TLS（验证证书）")],
-              [
-                "false",
-                t(
-                  "Plaintext (trusted private networks only)|明文（仅限可信私有网络）",
-                ),
-              ],
-            ]}
-            value={String(g?.protocol === "SMPP" ? (g.smppTls ?? false) : true)}
-          />
-          <Field
-            label="Countries · PH,US / ALL|国家 · PH,US / ALL"
-            id="countries"
-            value={g?.countries ?? "PH"}
-          />
-          <Field
-            label="Default sender|默认发送方"
-            optional
-            id="sender"
-            value={g?.sender}
-          />
-          <Field
-            label="Supplier cost (PHP / segment)|供应商每段成本"
-            id="rate"
-            type="number"
-            value={g?.rate}
-          />
-          <Field
-            label="Priority (1 first)|优先级（1 最高）"
-            id="priority"
-            type="number"
-            value={g?.priority ?? 1}
-          />
-        </div>
-        <small>
-          {t(
-            "Laaffic uses a fixed host. For other routes, allow the host on the server. For SMPP, enter the provider’s actual TLS port and use a hostname that matches its certificate. Leave all credentials blank to keep existing secrets.|Laaffic 使用固定主机。其他路由须在服务器授权主机。SMPP 使用供应商的 TLS 端口和与证书相符的主机名。凭据全部留空可保留原值。",
-          )}
-        </small>
-        <div className="pair">
-          <Field
-            label="System ID / API key|系统 ID / API 密钥"
-            id="key"
-            type="password"
-            optional={!!g}
-          />
-          <Field
-            label="Password / secret|密码 / 密钥"
-            id="password"
-            type="password"
-            optional={!!g}
-          />
-          <Field label="App ID (Laaffic)|应用 ID" id="app" optional />
-          <Field
-            label="Receipt token|回执令牌"
-            type="password"
-            id="receipt"
-            optional
-          />
-        </div>
-        {g && <small>/api/receipts/{g.id}</small>}
-      </Editor>,
-    );
+    p.edit(<GatewayEditor p={p} gateway={g} />);
   }
   function sender(row?: State["senders"][number]) {
     p.edit(
@@ -2310,11 +2310,18 @@ function Connections(p: Props) {
     </>
   ) : (
     <>
-      <p className="text-xs text-muted-foreground">
-        Provider settings are private. Adding a dedicated route replaces the
-        legacy account-level Laaffic fallback for future submissions. Verify the
-        route before enabling live traffic.
-      </p>
+      <div className="line">
+        <p>
+          {t(
+            "The aggregator sets the default sender. Set the client’s SMS rate in Account Details.|默认发送方由聚合商设置。请在账户详情中设置客户短信费率。",
+          )}
+        </p>
+        {p.client && (
+          <Link href={"/admin/clients/" + p.client + "?edit=rate"}>
+            {t("Set client rate →|设置客户费率 →")}
+          </Link>
+        )}
+      </div>
       <div className="line">
         <Link href={p.to("senders")}>{t("Manage Sender IDs|管理发送方")}</Link>
         <button onClick={() => gateway()}>
@@ -2322,15 +2329,7 @@ function Connections(p: Props) {
         </button>
       </div>
       <Table
-        headers={[
-          "Gateway|网关",
-          "Protocol|协议",
-          "Coverage|覆盖",
-          "Priority|优先级",
-          "PHP / SMS",
-          "Status|状态",
-          "",
-        ]}
+        headers={["Gateway|网关", "Protocol|协议", "Status|状态", ""]}
         rows={p.gateways.map((g) => [
           g.name,
           g.id === "test"
@@ -2339,27 +2338,35 @@ function Connections(p: Props) {
               ? g.smppTls
                 ? t("SMPP over TLS|SMPP（TLS）")
                 : t("SMPP plaintext|SMPP（明文）")
-              : g.protocol,
-          g.countries,
-          g.id === "test" ? "—" : g.priority,
-          amountText(g.rate),
+              : g.protocol === "HTTPS"
+                ? "HTTPS"
+                : t("Legacy|旧版"),
           <Badge
             value={
-              g.id === "test" ? "Simulation" : g.enabled ? "Enabled" : "Paused"
+              g.id === "test"
+                ? "Simulation"
+                : p.sandboxOnly
+                  ? t("Saved · Simulation only|已保存 · 仅模拟")
+                  : g.enabled
+                    ? "Enabled"
+                    : "Paused"
             }
           />,
-          !["account", "test"].includes(g.id) && (
-            <div className="row">
-              <button onClick={() => gateway(g)}>{t("Edit|编辑")}</button>
-              <button
-                onClick={() =>
-                  p.act("Gateway", { data: { ...g, enabled: !g.enabled } })
-                }
-              >
-                {t(g.enabled ? "Pause|暂停" : "Enable|启用")}
-              </button>
-            </div>
-          ),
+          (g.protocol === "SMPP" || g.protocol === "HTTPS") &&
+            g.id !== "test" && (
+              <div className="row">
+                <button onClick={() => gateway(g)}>{t("Edit|编辑")}</button>
+                {!p.sandboxOnly && (
+                  <button
+                    onClick={() =>
+                      p.act("Gateway", { data: { ...g, enabled: !g.enabled } })
+                    }
+                  >
+                    {t(g.enabled ? "Pause|暂停" : "Enable|启用")}
+                  </button>
+                )}
+              </div>
+            ),
         ])}
       />
     </>
