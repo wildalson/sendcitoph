@@ -33,6 +33,7 @@ import {
 } from "@workspace/api-zod/studio";
 import { open, seal, digest } from "../lib/vault";
 import { GatewayError, providerRoute, verifyHost } from "../lib/provider-route";
+import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
   refreshTaskCounters,
@@ -92,7 +93,7 @@ async function workspace(tx: Tx, user: User) {
   // Keep historical connections for receipt reconciliation only.
   const gateways = saved
     .map((g) => gatewaySchema.parse(g.data))
-    .filter((g) => g.protocol === "SMPP" || g.protocol === "HTTPS");
+    .filter((g) => ["SMPP", "HTTPS", "HTTP"].includes(g.protocol));
   const base: Gateway = {
     id: "test",
     name: "Sandbox",
@@ -460,9 +461,11 @@ export async function queueA2p(
       );
     if (Number(pending.count) >= 100)
       throw new A2pError(429, "Queue limit reached");
+    // New routes have no fixed sender. plan() still requires an approved,
+    // unexpired ID for this gateway and destination at admission and dispatch.
     if (sender)
       w.gateways = w.gateways.filter(
-        (g) => g.id === "test" || g.sender === sender,
+        (g) => g.id === "test" || !g.sender || g.sender === sender,
       );
     if (!sandboxOnly && !w.gateways.some((g) => g.enabled && g.id !== "test"))
       throw new A2pError(422, "No live route configured");
@@ -676,7 +679,8 @@ router.post("/studio", async (req, res) => {
               prior &&
               prior.host === g.host &&
               prior.protocol === g.protocol &&
-              prior.port === g.port;
+              prior.port === g.port &&
+              Boolean(prior.smppTls) === Boolean(g.smppTls);
             // Keep existing callback authentication when rotating a login on
             // the same route. Never copy credentials to a new endpoint.
             const receipt =
@@ -695,7 +699,8 @@ router.post("/studio", async (req, res) => {
               credentials ||
               previous.protocol !== g.protocol ||
               previous.host !== g.host ||
-              previous.port !== g.port
+              previous.port !== g.port ||
+              Boolean(previous.smppTls) !== Boolean(g.smppTls)
             ) {
               // Wait for an in-progress supplier attempt to finish recording its route.
               // READ COMMITTED then takes a fresh snapshot for the pending check.
@@ -951,7 +956,7 @@ async function submit(
         messageId: "test-" + randomUUID(),
         status: "simulated" as const,
       };
-    verifyHost(g);
+    const endpoints = verifyHost(g);
     const credentials = open(w.saved.find((x) => x.id === g.id)!.secret);
     const input = {
       recipient: m.recipient.replace(/^\+/, ""),
@@ -959,20 +964,22 @@ async function submit(
       senderId: sender,
     };
     await noteRoute(route);
-    if (g.protocol === "HTTPS") {
-      const response = await fetch(g.host, {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(20000),
-        headers: {
+    if (g.protocol === "HTTPS" || g.protocol === "HTTP") {
+      const response = await submitHttp(
+        endpoints,
+        {
           "Content-Type": "application/json",
           "X-API-Key": credentials.key,
           "Idempotency-Key": attemptId,
           Authorization: "Bearer " + credentials.password,
         },
-        body: JSON.stringify({ ...input, appId: credentials.app }),
-      });
-      if ([401, 403, 429].includes(response.status)) continue;
+        JSON.stringify({ ...input, appId: credentials.app }),
+      );
+      if (!response) continue;
+      if ([401, 403, 429].includes(response.status)) {
+        await response.body?.cancel();
+        continue;
+      }
       const data = (await response.json()) as { messageId?: string };
       if (
         !response.ok ||
@@ -1060,7 +1067,9 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       },
       w.state,
       integration && c.sender
-        ? w.gateways.filter((g) => g.id === "test" || g.sender === c.sender)
+        ? w.gateways.filter(
+            (g) => g.id === "test" || !g.sender || g.sender === c.sender,
+          )
         : w.gateways,
     );
     const m = result.messages[0];

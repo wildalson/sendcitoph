@@ -78,13 +78,68 @@ describe("upstream SMPP", () => {
       response({ command_status: 0 }),
     );
 
-    const result = sendMessagesOverSmpp(smppCredentials, [message]);
+    const result = sendMessagesOverSmpp(
+      { ...smppCredentials, host: "primary.test,backup.test" },
+      [message],
+    );
     session.emit("connect");
     await vi.advanceTimersByTimeAsync(15_000);
+    expect(smpp.connect).toHaveBeenCalledOnce();
     await expect(result).resolves.toMatchObject([
       { status: "unknown", messageId: "" },
     ]);
     expect(session.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("binds the next host over the same transport before sending", async () => {
+    const first = smppSession();
+    const second = smppSession();
+    smpp.connect.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    second.bind_transceiver.mockImplementation((_opts, callback) =>
+      callback({ command_status: 0 }),
+    );
+    second.submit_sm.mockImplementation((_opts, callback) =>
+      callback({ command_status: 0, message_id: "receipt" }),
+    );
+    const pending = sendMessagesOverSmpp(
+      { ...smppCredentials, host: "primary.test, backup.test", smppTls: true },
+      [message],
+    );
+    first.emit("error", new Error("refused"));
+    await vi.waitFor(() => expect(smpp.connect).toHaveBeenCalledTimes(2));
+    expect(first.destroy).toHaveBeenCalledOnce();
+    expect(first.submit_sm).not.toHaveBeenCalled();
+    expect(smpp.connect).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        host: "backup.test",
+        tls: true,
+        servername: "backup.test",
+        rejectUnauthorized: true,
+      }),
+    );
+    second.emit("secureConnect");
+    await expect(pending).resolves.toMatchObject([
+      { status: "submitted", messageId: "receipt" },
+    ]);
+    expect(second.submit_sm).toHaveBeenCalledOnce();
+    expect(second.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("does not rotate hosts on a rejected bind", async () => {
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    session.bind_transceiver.mockImplementation((_opts, callback) =>
+      callback({ command_status: 14 }),
+    );
+    const pending = sendMessagesOverSmpp(
+      { ...smppCredentials, host: "one.test,two.test" },
+      [message],
+    );
+    session.emit("connect");
+    await expect(pending).resolves.toMatchObject([{ status: "failed" }]);
+    expect(smpp.connect).toHaveBeenCalledOnce();
+    expect(session.submit_sm).not.toHaveBeenCalled();
   });
 
   it("keeps a TLS handshake within a deadline even after TCP connects", async () => {

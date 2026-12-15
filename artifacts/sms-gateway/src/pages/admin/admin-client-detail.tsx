@@ -299,8 +299,9 @@ export default function AdminClientDetail() {
           <h2 className="text-sm font-semibold">Upstream provider routes</h2>
         </div>
         <p className="text-xs text-muted-foreground">
-          Connect this client to an SMPP or HTTPS aggregator. The aggregator
-          sets the default sender. Client pricing is managed in Account Details.
+          Connect via SMPP, HTTPS or HTTP. Enter backup hosts after the primary
+          host, separated by commas. The aggregator sets the default sender.
+          Set the client rate in Account Details.
         </p>
         <Link
           href={`/admin/clients/${id}/studio/gateways`}

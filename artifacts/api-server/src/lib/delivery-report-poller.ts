@@ -10,6 +10,7 @@ import { and, eq, gte, lte, inArray, sql } from "drizzle-orm";
 import { open } from "./vault";
 import { gatewaySchema } from "@workspace/api-zod/studio";
 import { logger } from "./logger";
+import { verifyHost } from "./provider-route";
 import { queryMessagesOverSmpp } from "./smpp-client";
 import { fetchLaafficReports } from "./laaffic-reports";
 import { settleRecord } from "./delivery-charging";
@@ -108,14 +109,8 @@ export async function pollDeliveryReports() {
           ? gatewaySchema.parse(first.connection.data)
           : null;
         if (gateway?.protocol === "SMPP") {
-          if (
-            !apiKey ||
-            !apiSecret ||
-            !(process.env.ORBIT_GATEWAY_HOSTS || "")
-              .split(",")
-              .includes(`${gateway.host}:${gateway.port}`)
-          )
-            continue;
+          if (!apiKey || !apiSecret) continue;
+          verifyHost(gateway);
           reports = await queryMessagesOverSmpp(
             {
               host: gateway.host,

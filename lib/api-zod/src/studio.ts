@@ -58,7 +58,7 @@ export const campaign = z.object({
 export const gatewaySchema = z.object({
   id: z.uuid(),
   name,
-  protocol: z.enum(["Laaffic", "SMPP", "HTTPS"]),
+  protocol: z.enum(["Laaffic", "SMPP", "HTTPS", "HTTP"]),
   smppTls: z.boolean().optional(),
   host: s,
   port: z.coerce.number().int().min(1).max(65535),

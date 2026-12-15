@@ -147,6 +147,8 @@ async function connect(credentials: SmppCredentials): Promise<SmppSession> {
   }
 }
 
+class BindRejected extends Error {}
+
 async function bindTransceiver(
   session: SmppSession,
   credentials: SmppCredentials,
@@ -168,7 +170,28 @@ async function bindTransceiver(
     BIND_TIMEOUT_MS,
     "bind",
   );
-  if (response.command_status !== 0) throw new Error("SMPP bind was rejected");
+  if (response.command_status !== 0)
+    throw new BindRejected("SMPP bind was rejected");
+}
+
+// Only move to another server before any submit_sm is sent. The same
+// endpoint list and transport are used for delivery queries.
+async function openBoundSession(
+  credentials: SmppCredentials,
+): Promise<SmppSession> {
+  for (const address of credentials.host.split(",")) {
+    let session: SmppSession | undefined;
+    try {
+      session = await connect({ ...credentials, host: address.trim() });
+      await bindTransceiver(session, credentials);
+      return session;
+    } catch (error) {
+      session?.destroy();
+      // Explicit login rejection or throttling applies to the account.
+      if (error instanceof BindRejected) throw error;
+    }
+  }
+  throw new Error("No SMPP host connected");
 }
 
 function failed(recipient: string, error: string): SubmitMessageResult {
@@ -319,8 +342,7 @@ export async function sendMessagesOverSmpp(
   if (messages.length === 0) return [];
   let session: SmppSession | undefined;
   try {
-    session = await connect(credentials);
-    await bindTransceiver(session, credentials);
+    session = await openBoundSession(credentials);
     const results: SubmitMessageResult[] = [];
     for (const [index, message] of messages.entries()) {
       let result: SubmitMessageResult;
@@ -356,11 +378,9 @@ export async function queryMessagesOverSmpp(
 ): Promise<Map<string, QueryMessageResult>> {
   const reports = new Map<string, QueryMessageResult>();
   if (messages.length === 0) return reports;
+  const session = await openBoundSession(credentials);
   const deadline = Date.now() + QUERY_SESSION_TIMEOUT_MS;
-  const session = await connect(credentials);
-
   try {
-    await bindTransceiver(session, credentials);
     for (const message of messages) {
       const timeRemaining = deadline - Date.now();
       if (timeRemaining <= 0) break;

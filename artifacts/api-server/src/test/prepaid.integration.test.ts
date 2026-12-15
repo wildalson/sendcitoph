@@ -243,6 +243,17 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
           owner: f.owner,
           revision: 0,
           data: {
+            senders: [
+              {
+                name: "ApprovedID",
+                status: "Approved",
+                gateway,
+                countries: "ALL",
+                expiry: "",
+                reference: "",
+                notes: "",
+              },
+            ],
             contacts: [
               {
                 phone: number,
@@ -278,7 +289,7 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
             sender: "",
           },
         });
-      const accept = (body: string) =>
+      const accept = (body: string, sender = "ApprovedID") =>
         queueA2p(
           f.owner,
           appId,
@@ -288,7 +299,12 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
           number,
           body,
           key,
+          0,
+          sender,
         );
+      await expect(accept("one", "Unapproved")).rejects.toMatchObject({
+        status: 422,
+      });
       const accepted = await Promise.all([accept("one"), accept("one")]);
       expect(new Set(accepted.map((a) => a.messageId)).size).toBe(1);
       expect(accepted.filter((a) => a.duplicate).length).toBe(1);
