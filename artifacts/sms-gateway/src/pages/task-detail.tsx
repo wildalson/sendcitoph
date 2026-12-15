@@ -59,7 +59,7 @@ export default function TaskDetailPage() {
         </Link>
         <div>
           <h1 className="text-base font-bold text-foreground">{task.name}</h1>
-          <p className="text-xs text-muted-foreground">Task #{task.id} · {task.productName} · {new Date(task.createdAt).toLocaleString()}</p>
+          <p className="text-xs text-muted-foreground">Task #{task.id} · {task.productName} · {new Date(task.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</p>
         </div>
         <span className={`ml-auto px-2 py-0.5 rounded border text-xs capitalize ${
           task.status === "completed" ? "bg-green-500/10 text-green-700 border-green-500/20" :
@@ -89,7 +89,7 @@ export default function TaskDetailPage() {
           {task.messageContent}
         </p>
         <div className="flex gap-4 mt-2 text-xs text-muted-foreground">
-          <span>Sender: <span className="text-foreground">{task.senderId || "Laaffic default"}</span></span>
+          <span>Sender: <span className="text-foreground">{task.senderId || "Provider default"}</span></span>
           <span>Cost: <span className="text-primary font-mono">₱{task.cost.toFixed(2)}</span></span>
         </div>
       </div>
@@ -126,7 +126,7 @@ export default function TaskDetailPage() {
                     </span>
                   </td>
                   <td className="px-4 py-2.5 text-muted-foreground">
-                    {r.deliveredAt ? new Date(r.deliveredAt).toLocaleString("en-US", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—"}
+                    {r.deliveredAt ? new Date(r.deliveredAt).toLocaleString("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—"}
                   </td>
                   <td className="px-4 py-2.5 text-center">
                     {r.deliveryLatency != null ? (

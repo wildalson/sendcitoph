@@ -9,7 +9,6 @@ import {
   LogOut,
   Radio,
   BadgeCheck,
-  LifeBuoy,
   Archive,
   Wallet,
   Menu,
@@ -18,6 +17,7 @@ import {
   ListChecks,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import ManilaClock from "./ManilaClock";
 import Brand from "@/components/Brand";
 
 const NAV_ITEMS = [
@@ -34,7 +34,6 @@ const NAV_ITEMS = [
   { label: "Provider routes", href: "/admin/studio/gateways", icon: Radio },
   { label: "Sender reviews", href: "/admin/studio/senders", icon: BadgeCheck },
   { label: "Provider billing", href: "/admin/studio/usage", icon: Wallet },
-  { label: "Support", href: "/admin/studio/help", icon: LifeBuoy },
   { label: "Backups", href: "/admin/studio/backups", icon: Archive },
   { label: "Platform settings", href: "/admin/settings", icon: Settings },
   {
@@ -122,10 +121,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
       {/* Main content */}
       <div className="flex-1 md:ml-60 min-w-0 flex flex-col">
-        <header className="h-14 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-3 md:hidden shrink-0">
+        <header className="h-14 md:h-10 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-3 shrink-0">
           <button
-            onClick={() => setMobileOpen(!mobileOpen)}
-            className="text-foreground"
+            aria-label="Toggle navigation" onClick={() => setMobileOpen(!mobileOpen)}
+            className="md:hidden text-foreground"
           >
             {mobileOpen ? (
               <X className="w-5 h-5" />
@@ -133,8 +132,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
               <Menu className="w-5 h-5" />
             )}
           </button>
-          <Brand className="text-lg" />
-          <span className="text-xs font-medium text-muted-foreground">Admin</span>
+          <span className="md:hidden"><Brand className="text-lg" /></span>
+          <ManilaClock />
         </header>
         <main className="flex-1 overflow-auto">{children}</main>
       </div>

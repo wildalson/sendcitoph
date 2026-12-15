@@ -1,3 +1,4 @@
+import { amountText } from "@/lib/amount";
 import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
 import { useState } from "react";
@@ -76,8 +77,8 @@ function exportToCsv(records: LedgerEntry[]) {
     csvText(row.productName),
     entryKind(row),
     csvText(row.taskName ?? ""),
-    walletChange(row),
-    row.balanceAfter ?? "",
+    amountText(walletChange(row)),
+    row.balanceAfter == null ? "" : amountText(row.balanceAfter),
     row.messageCount,
     csvText(row.description ?? ""),
     csvText(manilaTime(row.createdAt)),

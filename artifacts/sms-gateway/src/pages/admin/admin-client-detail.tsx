@@ -127,7 +127,7 @@ export default function AdminClientDetail() {
 
   return (
     <div className="p-6 max-w-5xl mx-auto space-y-5">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <Link href="/admin/clients">
           <span className="p-1.5 rounded hover:bg-muted/60 text-muted-foreground cursor-pointer inline-block">
             <ArrowLeft className="w-4 h-4" />
@@ -148,6 +148,9 @@ export default function AdminClientDetail() {
           >
             Configure provider routes
           </Link>
+          <Link className="px-3 py-1.5 rounded border border-primary/40 text-primary text-xs" href={`/admin/clients/${id}/studio/senders`}>
+            Manage Sender IDs
+          </Link>
           <button
             onClick={() => {
               setBalanceModal(true);
@@ -158,7 +161,7 @@ export default function AdminClientDetail() {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-amber-500/30 text-amber-700 text-xs hover:bg-amber-500/10 transition-colors"
           >
             <DollarSign className="w-3.5 h-3.5" />
-            Recharge / Adjust Balance (PHP)
+            Add funds / Adjust balance
           </button>
           <button
             onClick={handleSave}
@@ -246,7 +249,7 @@ export default function AdminClientDetail() {
               ₱{client.balance.toFixed(2)}
             </p>
             <p className="text-xs text-muted-foreground mt-1">
-              SMS rate: ₱{client.smsRate.toFixed(6)} per segment
+              SMS rate: ₱{client.smsRate.toFixed(2)} per segment
             </p>
           </div>
 
@@ -343,7 +346,7 @@ export default function AdminClientDetail() {
                       {r.recipient}
                     </td>
                     <td className="px-4 py-2 text-foreground">
-                      {r.senderId || "Laaffic default"}
+                      {r.senderId || "Provider default"}
                     </td>
                     <td className="px-4 py-2 max-w-[180px] text-foreground">
                       <span className="line-clamp-1">
@@ -361,7 +364,7 @@ export default function AdminClientDetail() {
                       ₱{r.cost.toFixed(2)}
                     </td>
                     <td className="px-4 py-2 text-right text-muted-foreground">
-                      {new Date(r.createdAt).toLocaleString()}
+                      {new Date(r.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
                     </td>
                   </tr>
                 ))}
@@ -417,7 +420,7 @@ export default function AdminClientDetail() {
                       {b.description}
                     </td>
                     <td className="px-4 py-2 text-right text-muted-foreground">
-                      {new Date(b.createdAt).toLocaleString()}
+                      {new Date(b.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
                     </td>
                   </tr>
                 ))}

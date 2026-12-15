@@ -86,7 +86,7 @@ export default function DashboardPage() {
     },
     {
       label: zh ? "今日投递率" : "Delivery rate today",
-      value: summary?.todaySent ? `${summary.successRate}%` : undefined,
+      value: summary?.todaySent ? `${summary.successRate.toFixed(2)}%` : undefined,
       icon: Activity,
       color: "text-amber-700",
       bg: "bg-amber-400/10",

@@ -7,7 +7,6 @@ import {
   Workflow,
   ChartNoAxesCombined,
   ShieldCheck,
-  LifeBuoy,
   Settings,
   Archive,
   Wallet,
@@ -29,7 +28,6 @@ export const sections = [
   ["usage", "Usage|用量", Wallet],
   ["backups", "Backups|备份", Archive],
   ["checks", "Readiness|就绪检查", ShieldCheck],
-  ["help", "Help|帮助", LifeBuoy],
   ["settings", "Settings|设置", Settings],
 ] as const;
 export const path = (id: string) =>
@@ -58,7 +56,7 @@ export default function StudioNav() {
   return (
     <nav className="studioNav">
       {sections
-        .filter(([id]) => ["compose", "contacts", "reports", "help", "settings"].includes(id) && user && visibleToClient(id, user))
+        .filter(([id]) => ["compose", "contacts", "reports", "settings"].includes(id) && user && visibleToClient(id, user))
         .map(([id, title, Icon]) => (
           <Link
             key={id}

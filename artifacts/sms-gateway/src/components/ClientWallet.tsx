@@ -1,3 +1,5 @@
+import { formatPhp } from "@/lib/amount";
+export { formatPhp };
 import {
   getGetDashboardSummaryQueryKey,
   useGetDashboardSummary,
@@ -25,13 +27,6 @@ export function useClientSummary(enabled = true) {
       refetchInterval: 30_000,
     },
   });
-}
-
-export function formatPhp(value?: string | null) {
-  if (value == null) return "—";
-  const [whole, fraction = ""] = value.split(".");
-  const grouped = whole.replace(/^-/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${whole.startsWith("-") ? "-" : ""}₱${grouped}.${fraction.padEnd(6, "0")}`;
 }
 
 export function ClientWallet({

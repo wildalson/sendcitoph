@@ -232,9 +232,10 @@ router.get("/studio", async (req, res) => {
         reportsAllowed: admin || permitted(user, "viewDeliveryReports"),
         clientName: user.username,
         state: admin
-          ? w.state
+          ? { ...w.state, tickets: [] }
           : {
               ...w.state,
+              tickets: [],
               rates: [],
               invoices: [],
               senders: [],
@@ -357,13 +358,20 @@ async function enqueue(
       "Insufficient available credit or missing retail rate",
     );
   }
+  const firstSender = result.messages[0]?.routes[0]?.sender;
+  const taskSender =
+    simulated &&
+    firstSender &&
+    result.messages.every((m) => m.routes[0]?.sender === firstSender)
+      ? firstSender
+      : c.sender;
   const [task] = await tx
     .insert(tasksTable)
     .values({
       productId: c.product,
       name: c.name,
       messageContent: c.body,
-      senderId: c.sender,
+      senderId: taskSender,
       totalRecipients: result.messages.length,
       scheduledAt: due,
     })
@@ -600,6 +608,8 @@ router.post("/studio", async (req, res) => {
       switch (action) {
         case "Save": {
           state = stateSchema.parse(data);
+          // Keep historical tickets intact when saving other workspace settings.
+          state.tickets = w.state.tickets;
           if (!admin) {
             requireAccess(
               !state.rates.length &&
@@ -1150,7 +1160,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         resultStatus = "simulated";
         await db
           .update(details)
-          .set({ gateway: "test" })
+          .set({ gateway: "test", sender: m.routes[0].sender })
           .where(eq(details.record, record.id));
       } else {
         const sent = await submit(m, w, user, attemptId, async (route) => {
@@ -1526,27 +1536,6 @@ receipts.post("/receipts/:id", async (req, res) => {
     return;
   }
   res.sendStatus(204);
-});
-router.get("/team-tickets", async (req, res) => {
-  if ((req as any).user.role !== "admin") {
-    res.sendStatus(403);
-    return;
-  }
-  const rows = await db
-    .select({
-      id: usersTable.id,
-      username: usersTable.username,
-      data: studio.data,
-    })
-    .from(studio)
-    .innerJoin(usersTable, eq(usersTable.id, studio.owner));
-  res.json(
-    rows.map((r) => ({
-      id: r.id,
-      username: r.username,
-      tickets: stateSchema.parse(r.data).tickets,
-    })),
-  );
 });
 router.get("/sender-review", async (req, res) => {
   if ((req as any).user.role !== "admin") {

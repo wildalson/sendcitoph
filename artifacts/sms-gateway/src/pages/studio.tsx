@@ -8,6 +8,9 @@ import {
   X,
   Inbox,
   SlidersHorizontal,
+  Download,
+  ShieldCheck,
+  Upload,
   Send,
   CheckCircle2,
   Users,
@@ -18,8 +21,13 @@ import { useAuth } from "@/hooks/useAuth";
 import { detectOperator } from "@/lib/ph-operators";
 import { can } from "@workspace/api-zod/permissions";
 import { sections, path, visibleToClient } from "@/components/StudioNav";
-import { api, Google, useText } from "./login";
+import { api, useText } from "./login";
+import PasswordForm from "@/components/PasswordForm";
+import { recipientRows, sampleNumberCsv } from "@/lib/recipients";
+import { amountText, formatPhp as money } from "@/lib/amount";
 import {
+  SMS_CHARACTER_LIMIT,
+  characterCount,
   fields,
   measure,
   phone,
@@ -98,12 +106,8 @@ type Props = Data & {
   notice: (s: string) => void;
   edit: (node: ReactNode) => void;
 };
-const money = (amount: number) =>
-  amount.toLocaleString("en-PH", {
-    style: "currency",
-    currency: "PHP",
-    maximumFractionDigits: 6,
-  });
+// datetime-local has no offset. Always interpret a scheduled send as Manila time.
+const scheduleTime = (value: string) => new Date(value + "+08:00");
 const date = (value: string, zone: string) =>
   new Date(value).toLocaleString("en-PH", {
     timeZone: zone,
@@ -129,13 +133,32 @@ const sum = (rows: RecordRow[]) =>
 const segments = (rows: RecordRow[]) =>
   rows.reduce((a, r) => a + measure(r.content).segments, 0);
 function download(name: string, data: string) {
-  const url = URL.createObjectURL(new Blob([data]));
+  const url = URL.createObjectURL(
+    new Blob([data], {
+      type: name.endsWith(".csv")
+        ? "text/csv;charset=utf-8"
+        : "application/json",
+    }),
+  );
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 500);
 }
+function RecipientTemplate() {
+  const t = useText();
+  return (
+    <button
+      type="button"
+      onClick={() => download("mobile-numbers.csv", sampleNumberCsv())}
+    >
+      <Download size={15} />
+      {t("Download CSV template|下载 CSV 模板")}
+    </button>
+  );
+}
+
 async function sheet(rows: object[], filename: string) {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
@@ -300,18 +323,43 @@ function Body({
     ref = useRef<HTMLTextAreaElement>(null);
   const [local, setLocal] = useState(initial);
   const value = onChange ? initial : local;
-  const change = onChange ?? setLocal;
+  const [limitWarning, setLimitWarning] = useState(false);
+  useEffect(() => {
+    ref.current?.setCustomValidity(
+      characterCount(value) > SMS_CHARACTER_LIMIT
+        ? t(
+            "Shorten your message to 160 characters.|请将短信缩短至 160 个字符以内。",
+          )
+        : "",
+    );
+  }, [value, t]);
+  const length = characterCount(value);
+  const change = (next: string) => {
+    const nextLength = characterCount(next);
+    if (nextLength > SMS_CHARACTER_LIMIT && nextLength >= length) {
+      setLimitWarning(true);
+      return;
+    }
+    setLimitWarning(false);
+    (onChange ?? setLocal)(next);
+  };
   const info = measure(value);
   return (
     <div className="stack">
       <label>
-        {t("Message|短信内容")}
+        <span className="flex items-center justify-between gap-2">
+          {t("SMS content|短信内容")}
+          <span className="font-mono tabular-nums">
+            {length} / {SMS_CHARACTER_LIMIT}
+          </span>
+        </span>
         <textarea
+          aria-label={t("SMS content|短信内容")}
+          aria-describedby="message-limit"
           name="body"
           ref={ref}
           rows={5}
           required
-          maxLength={5000}
           value={value}
           placeholder={t("Write your message…|输入短信内容…")}
           onChange={(e) => change(e.target.value)}
@@ -324,13 +372,20 @@ function Body({
             type="button"
             onClick={() => {
               const el = ref.current!;
-              el.setRangeText(
-                key === "STOP" ? " Reply STOP to opt out." : "{{" + key + "}}",
-                el.selectionStart,
-                el.selectionEnd,
-                "end",
-              );
-              change(el.value);
+              const insert =
+                key === "STOP" ? " Reply STOP to opt out." : "{{" + key + "}}";
+              const next =
+                value.slice(0, el.selectionStart) +
+                insert +
+                value.slice(el.selectionEnd);
+              if (characterCount(next) <= SMS_CHARACTER_LIMIT)
+                el.setRangeText(
+                  insert,
+                  el.selectionStart,
+                  el.selectionEnd,
+                  "end",
+                );
+              change(next);
               el.focus();
             }}
           >
@@ -338,10 +393,34 @@ function Body({
           </button>
         ))}
       </div>
-      <small>
-        {info.encoding} · {info.units} {t("units|单位")} · {info.segments}{" "}
-        {t("segments before personalization|段（替换前）")}
-      </small>
+      <div className="grid gap-1">
+        <small id="message-limit">
+          {t(
+            "Maximum 160 characters, including personalized fields.|最多 160 个字符，含替换后的个性化字段。",
+          )}
+        </small>
+        {(limitWarning || length > SMS_CHARACTER_LIMIT) && (
+          <p role="alert">
+            {t(
+              "Text exceeds 160 characters. Shorten it before continuing.|内容超过 160 个字符，请缩短。",
+            )}
+          </p>
+        )}
+        <small>
+          {info.encoding} · {info.units} {t("units|单位")} · {info.segments}{" "}
+          {t(
+            info.segments === 1
+              ? "segment before personalization|段（替换前）"
+              : "segments before personalization|段（替换前）",
+          )}
+        </small>
+      </div>
+      <div className="flex items-start gap-2 rounded-lg bg-violet-50 px-3 py-2.5 text-[13px] text-violet-950">
+        <ShieldCheck size={17} className="mt-0.5 shrink-0" />
+        {t(
+          "Submit your SMS content for approval before sending. Unapproved messages may be blocked.|发送前请提交短信内容进行审批。未经批准的短信可能被拦截。",
+        )}
+      </div>
     </div>
   );
 }
@@ -385,6 +464,7 @@ export default function Studio() {
     refetchOnWindowFocus: false,
     refetchInterval: page === "campaigns" ? 15000 : false,
   });
+  if (!adminView && !section) return <Redirect to="/" />;
   if (!adminView && user && !visibleToClient(page, user))
     return <Redirect to={page === "usage" ? "/billing" : "/"} />;
   const adminPages = selectedClient
@@ -396,9 +476,8 @@ export default function Studio() {
         "usage",
         "backups",
         "checks",
-        "help",
       ]
-    : ["senders", "usage", "backups", "help", "settings", "gateways"];
+    : ["senders", "usage", "backups", "settings", "gateways"];
   if (adminView && !adminPages.includes(page)) return <Redirect to="/admin" />;
   const data = query.data;
   if (!data)
@@ -461,7 +540,6 @@ export default function Studio() {
     usage: Usage,
     backups: Backups,
     checks: Checks,
-    help: Help,
     settings: Settings,
   }[page];
   return (
@@ -550,6 +628,8 @@ function Compose(p: Props) {
   const { state, t } = p;
   const { user: account } = useAuth();
   const bulkAllowed = !!account && can(account, "sendBulkSms");
+  // Importing a column into the composer does not write to the address book.
+  const canLoadNumbers = bulkAllowed || p.uploadAllowed;
   const [, go] = useLocation();
   const params = new URLSearchParams(window.location.search);
   const [c, set] = useState(
@@ -575,14 +655,39 @@ function Compose(p: Props) {
     p.gateways,
     p.sandboxOnly,
   );
+  const scheduled = scheduleTime(due);
+  const sendAt =
+    timing && Number.isFinite(scheduled.getTime()) ? scheduled : new Date();
   const result = plan(
     current,
     { ...state, senders: p.assignedSenders },
     p.gateways,
-    timing && Number.isFinite(Date.parse(due)) ? new Date(due) : new Date(),
+    sendAt,
   );
   const { messages } = result;
   const first = messages[0];
+  const today = sendAt.toLocaleDateString("sv-SE", {
+    timeZone: state.timezone,
+  });
+  const approved = p.assignedSenders.filter(
+    (s) => s.status === "Approved" && (!s.expiry || s.expiry >= today),
+  );
+  const assigned = unique(approved.map((s) => s.name));
+  const actualSenders = unique(
+    messages.map((m) => m.routes[0]?.sender).filter(Boolean),
+  );
+  const senderLabel =
+    (actualSenders.length ? actualSenders : assigned).join(", ") ||
+    t("No Sender ID assigned|尚未分配发送方");
+  const previewSender =
+    !first && current.gateway === "test" && assigned.length === 1
+      ? assigned[0]
+      : first?.routes[0]?.sender ||
+        t(
+          current.gateway === "test"
+            ? "Simulation|模拟"
+            : "Provider default|供应商默认",
+        );
   const carrierCounts = new Map<string, number>();
   for (const { recipient } of messages) {
     const carrier =
@@ -611,7 +716,7 @@ function Compose(p: Props) {
     if (
       await p.act("Queue", {
         data: current,
-        due: timing ? new Date(due).toISOString() : null,
+        due: timing ? scheduled.toISOString() : null,
       })
     )
       go(path("campaigns"));
@@ -662,11 +767,18 @@ function Compose(p: Props) {
               {t("Set up a workspace →|设置工作区 →")}
             </Link>
           )}
-          {current.gateway === "test" && (
-            <small>
-              {t("Sandbox mode · messages are simulated|沙盒模式 · 仅模拟发送")}
+          <div className="line rounded-lg border border-violet-100 bg-violet-50/60 px-3.5 py-3">
+            <div>
+              <small>{t("Sender ID|发送方 ID")}</small>
+              <div className="font-semibold" data-testid="assigned-senders">
+                {senderLabel}
+              </div>
+            </div>
+            <small className="flex items-center gap-1.5">
+              <ShieldCheck size={15} />{" "}
+              {t("Set by your administrator|由管理员设置")}
             </small>
-          )}
+          </div>
           {!!bulk && (
             <div className="row">
               {state.lists.map((l) => (
@@ -692,39 +804,67 @@ function Compose(p: Props) {
             {t("Mobile numbers|手机号")}
             <textarea
               rows={2}
-              placeholder="09…, +63…, +1…"
+              placeholder="+639171234567, 9281234567"
+              aria-label={t("Mobile numbers|手机号")}
+              aria-describedby="number-format"
               value={c.numbers}
               onChange={(e) => update({ numbers: e.target.value })}
             />
           </label>
-          {p.uploadAllowed && (
-            <label className="file">
-              {t("Import first column · CSV / Excel|导入首列 · CSV / Excel")}
-              <input
-                type="file"
-                accept=".csv,.xlsx,.xls"
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  if (file)
-                    try {
-                      const rows = await readSheet(file);
-                      update({
-                        numbers: [
-                          c.numbers,
-                          ...rows
-                            .map((r) => r[0])
-                            .filter(
-                              (v) => v && !/^(phone|mobile|number)$/i.test(v),
-                            ),
-                        ].join("\n"),
-                      });
-                    } catch {
-                      p.notice("Invalid spreadsheet");
-                    }
-                }}
-              />
-            </label>
-          )}
+          <div className="grid gap-2">
+            <small id="number-format">
+              {t(
+                "Separate numbers with commas. Use +63 followed by 10 digits or a 10-digit number starting with 9.|多个号码用逗号分隔。使用 +63 加 10 位数字，或以 9 开头的 10 位号码。",
+              )}
+            </small>
+            <div className="row">
+              {canLoadNumbers && (
+                <label className="btn cursor-pointer relative overflow-hidden focus-within:ring-2 focus-within:ring-primary">
+                  <Upload size={15} />
+                  {t("Import numbers|导入号码")}
+                  <input
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                    type="file"
+                    accept=".csv,.xlsx,.xls"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      try {
+                        const rows = recipientRows(await readSheet(file));
+                        set((prev) => ({
+                          ...prev,
+                          numbers: [
+                            prev.numbers.trim(),
+                            ...rows.map((r) => r.phone.trim()),
+                          ]
+                            .filter(Boolean)
+                            .join(", "),
+                        }));
+                        p.notice(
+                          t("Imported numbers|已导入号码") +
+                            " · " +
+                            rows.length,
+                        );
+                      } catch (error) {
+                        p.notice(
+                          error instanceof Error
+                            ? error.message
+                            : "Invalid spreadsheet",
+                        );
+                      }
+                    }}
+                  />
+                </label>
+              )}
+              <RecipientTemplate />
+            </div>
+            <small>
+              {t(
+                "One number per row in column A. No header needed. Replace the sample numbers before uploading.|第一列每行一个号码，无需表头。上传前请替换示例号码。",
+              )}
+            </small>
+          </div>
           {current.gateway !== "test" && (
             <small>
               {t(
@@ -735,9 +875,10 @@ function Compose(p: Props) {
           <select
             aria-label="Template"
             value=""
-            onChange={(e) =>
-              update({ body: state.templates[Number(e.target.value)].body })
-            }
+            onChange={(e) => {
+              if (e.target.value)
+                update({ body: state.templates[Number(e.target.value)].body });
+            }}
           >
             <option value="">{t("Insert a template|插入模板")}</option>
             {state.templates.map((r, i) => (
@@ -749,11 +890,14 @@ function Compose(p: Props) {
           <Body initial={c.body} onChange={(body) => update({ body })} />
         </article>
         <article className="stack stickyPanel">
-          <h2>{t("Message preview|短信预览")}</h2>
+          <div className="line">
+            <h2>{t("Message preview|短信预览")}</h2>
+            {current.gateway === "test" && (
+              <Badge value={t("Simulation only|仅模拟发送")} />
+            )}
+          </div>
           <div className="handset">
-            <strong>
-              {first?.routes[0]?.sender || t("Provider default|供应商默认")}
-            </strong>
+            <strong>{previewSender}</strong>
             <p>
               {first?.content ||
                 c.body ||
@@ -806,7 +950,7 @@ function Compose(p: Props) {
           />
           {!!timing && (
             <label>
-              {Intl.DateTimeFormat().resolvedOptions().timeZone}
+              {t("Philippine time (UTC+8)|菲律宾时间 (UTC+8)")}
               <input
                 type="datetime-local"
                 value={due}
@@ -821,7 +965,7 @@ function Compose(p: Props) {
               !!result.error ||
               (!bulkAllowed && messages.length > 1) ||
               !c.product ||
-              (!!timing && !(Date.parse(due) > Date.now()))
+              (!!timing && !(scheduled.getTime() > Date.now()))
             }
             onClick={queue}
           >
@@ -835,6 +979,7 @@ function Compose(p: Props) {
             )}
           </button>
           <button
+            disabled={characterCount(c.body) > SMS_CHARACTER_LIMIT}
             onClick={async () => {
               if (
                 await p.save({
@@ -1072,14 +1217,12 @@ function Campaigns(p: Props) {
                           submit={(v) =>
                             p.act("Reschedule", {
                               id: job.id,
-                              due: new Date(v.due).toISOString(),
+                              due: scheduleTime(v.due).toISOString(),
                             })
                           }
                         >
                           <Field
-                            label={
-                              Intl.DateTimeFormat().resolvedOptions().timeZone
-                            }
+                            label="Philippine time (UTC+8)|菲律宾时间 (UTC+8)"
                             id="due"
                             type="datetime-local"
                           />
@@ -1298,12 +1441,10 @@ function Contacts(p: Props) {
   }
   async function upload(file: File) {
     try {
-      const [keys, ...rows] = await readSheet(file);
-      if (!keys?.includes("phone")) throw Error("Missing phone column");
+      const rows = recipientRows(await readSheet(file));
       const contacts = new Map(state.contacts.map((c) => [c.phone, c]));
       let skipped = 0;
-      for (const row of rows) {
-        const v = Object.fromEntries(keys.map((key, i) => [key, row[i] ?? ""]));
+      for (const v of rows) {
         const c = parse(
           v,
           unique(
@@ -1436,32 +1577,14 @@ function Contacts(p: Props) {
         </>
       ) : tab === 3 ? (
         <article className="stack">
-          <h2>CSV / Excel</h2>
+          <h2>{t("Import mobile numbers|导入手机号")}</h2>
           <p>
             {t(
-              "Use phone and optional profile columns. Separate lists with a semicolon. Consent defaults to Pending. Use Subscribed only for confirmed opt-ins or Blocked for opt-outs.|手机号必填。用分号分隔列表。默认 Pending，已同意填 Subscribed，退订填 Blocked。",
+              "Put one mobile number in column A per row, with no header. Replace the sample numbers before uploading. New contacts default to Pending.|第一列每行一个手机号码，无需表头。上传前请替换示例号码。新联系人默认为待确认。",
             )}
           </p>
           <div className="row">
-            {["csv", "xlsx"].map((ext) => (
-              <button
-                key={ext}
-                onClick={() =>
-                  sheet(
-                    [
-                      Object.fromEntries(
-                        ["phone", ...fields, "tags", "lists", "consent"].map(
-                          (k) => [k, ""],
-                        ),
-                      ),
-                    ],
-                    "contacts." + ext,
-                  )
-                }
-              >
-                {t("Download template|下载模板")} · {ext}
-              </button>
-            ))}
+            <RecipientTemplate />
           </div>
           {p.uploadAllowed ? (
             <input
@@ -1573,7 +1696,7 @@ function Dashboard(p: Props) {
     (s) => rows.filter((r) => r.sendResult === s).length,
   );
   const rate = (n: number) =>
-    rows.length ? ((n / rows.length) * 100).toFixed(1) + "%" : "—";
+    rows.length ? ((n / rows.length) * 100).toFixed(2) + "%" : "—";
   const today = new Date().toLocaleDateString("sv-SE", {
     timeZone: state.timezone,
   });
@@ -1997,7 +2120,7 @@ function Connections(p: Props) {
           {t(
             p.admin
               ? "Record approvals obtained from your carrier.|记录运营商已确认的审批状态。"
-              : "Request a Sender ID for operator review.|申请发送方，等待管理员审核。",
+              : "Your administrator manages Sender IDs.|发送方由管理员管理。",
           )}
         </small>
         {senderAllowed && (
@@ -2052,9 +2175,7 @@ function Connections(p: Props) {
         route before enabling live traffic.
       </p>
       <div className="line">
-        <Link href="/admin/studio/help">
-          {t("Routing & receipt setup|路由与回执设置")} ↗
-        </Link>
+        <Link href={p.to("senders")}>{t("Manage Sender IDs|管理发送方")}</Link>
         <button onClick={() => gateway()}>
           + {t("Provider route|供应商路由")}
         </button>
@@ -2080,7 +2201,7 @@ function Connections(p: Props) {
               : g.protocol,
           g.countries,
           g.id === "test" ? "—" : g.priority,
-          g.rate,
+          amountText(g.rate),
           <Badge
             value={
               g.id === "test" ? "Simulation" : g.enabled ? "Enabled" : "Paused"
@@ -2151,6 +2272,7 @@ function SenderReviews() {
   });
   return (
     <>
+      <ClientWorkspacePicker page="senders" />
       {query.error && <p role="alert">{query.error.message}</p>}
       <Table
         headers={["Client|客户", "Sender|发送方", "Countries|国家", ""]}
@@ -2291,7 +2413,7 @@ function Usage(p: Props) {
         rows={state.rates.map((r) => [
           gatewayName(p, r.gateway),
           r.country,
-          r.rate,
+          amountText(r.rate),
           <Remove
             run={() => p.save({ rates: state.rates.filter((x) => x !== r) })}
           />,
@@ -2373,7 +2495,7 @@ function Reports(p: Props) {
         .includes(filter.query.toLowerCase())
     );
   });
-  function exportRows(ext: string) {
+  function exportRows() {
     sheet(
       rows.map((row) =>
         Object.fromEntries(
@@ -2383,13 +2505,15 @@ function Reports(p: Props) {
             gatewayName: gatewayName(p, row.gateway),
           }).map(([k, v]) => [
             k,
-            ext === "csv" && typeof v === "string" && /^\s*[=+@-]/.test(v)
-              ? "'" + v
-              : v,
+            ["estimate", "held", "cost"].includes(k) && v != null
+              ? amountText(String(v))
+              : typeof v === "string" && /^\s*[=+@-]/.test(v)
+                ? "'" + v
+                : v,
           ]),
         ),
       ),
-      "sendcitoph-report." + ext,
+      "sendcitoph-report.csv",
     );
   }
   return (
@@ -2425,18 +2549,9 @@ function Reports(p: Props) {
             </button>
           )}
           {p.exportAllowed && (
-            <>
-              <button disabled={!rows.length} onClick={() => exportRows("csv")}>
-                CSV
-              </button>
-              <button
-                disabled={!rows.length}
-                onClick={() => exportRows("xlsx")}
-              >
-                Excel
-              </button>
-              <button onClick={() => window.print()}>PDF</button>
-            </>
+            <button disabled={!rows.length} onClick={exportRows}>
+              <Download size={15} /> {t("Export CSV|导出 CSV")}
+            </button>
           )}
         </div>
       </div>
@@ -2648,7 +2763,10 @@ function Backups(p: Props) {
                 onClick={async () => {
                   const file = await p.act("Download", { id: f.id });
                   if (file)
-                    download("sendcitoph-backup-" + f.id + ".json", JSON.stringify(file));
+                    download(
+                      "sendcitoph-backup-" + f.id + ".json",
+                      JSON.stringify(file),
+                    );
                 }}
               >
                 {t("Download|下载")}
@@ -2722,51 +2840,15 @@ function Checks(p: Props) {
   );
 }
 function Settings(p: Props) {
-  const { t, state } = p,
-    { user, token, login } = useAuth();
-  const [tab, set] = useState(0),
-    [recovery, show] = useState("");
-  const [securityBusy, setSecurityBusy] = useState(false);
-  const security = useQuery({
-    queryKey: ["security", user?.id],
-    queryFn: () => api("security", token),
-    refetchOnWindowFocus: false,
-  });
-  const settings = security.data;
-  const form = useRef<HTMLFormElement>(null);
-  async function secure(action: string, credential?: string) {
-    if (securityBusy || !form.current?.reportValidity()) return;
-    setSecurityBusy(true);
-    const values = Object.fromEntries(new FormData(form.current));
-    try {
-      const data = await api("security", token, {
-        ...values,
-        minutes: Number(values.minutes),
-        action,
-        credential,
-        secret: settings.secret,
-      });
-      login(data.token, user!);
-      form.current.reset();
-      show(data.recovery || "");
-      p.notice(
-        t(
-          "Security updated. Other sessions revoked.|安全设置已更新，其他会话已撤销。",
-        ),
-      );
-      security.refetch();
-    } catch (e: any) {
-      p.notice(e.message);
-    } finally {
-      setSecurityBusy(false);
-    }
-  }
+  const { t, state } = p;
+  const { user } = useAuth();
+  const [tab, set] = useState(0);
   return (
     <>
       <Tabs
         items={[
-          "Workspace|工作区",
           "Account security|账户安全",
+          "Workspace|工作区",
           "Login history|登录历史",
           "Activity|活动日志",
         ]}
@@ -2775,21 +2857,20 @@ function Settings(p: Props) {
       />
       {tab === 0 && (
         <article className="compact stack">
+          <h2>{t("Change password|更改密码")}</h2>
+          <PasswordForm />
+        </article>
+      )}
+      {tab === 1 && (
+        <article className="compact stack">
           <Editor
             title="Preferences|偏好"
-            submit={(v) =>
-              p.save({ organization: v.organization, timezone: v.timezone })
-            }
+            submit={(v) => p.save({ organization: v.organization })}
           >
             <Field
               label="Organization|组织"
               id="organization"
               value={state.organization || user?.companyName || user?.username}
-            />
-            <Field
-              label="Reporting & workflow timezone|报表及流程时区"
-              id="timezone"
-              value={state.timezone}
             />
             <small>PH · PHP · {user?.role}</small>
           </Editor>
@@ -2800,87 +2881,6 @@ function Settings(p: Props) {
           )}
         </article>
       )}
-      {tab === 1 &&
-        (settings ? (
-          <article className="compact stack">
-            <form
-              ref={form}
-              className="stack"
-              onSubmit={(e) => e.preventDefault()}
-            >
-              <h2>{t("Confirm your identity|确认身份")}</h2>
-              <Field
-                label="Current password|当前密码"
-                type="password"
-                id="password"
-              />
-              <Field
-                label="Authenticator code|验证器代码"
-                id="code"
-                optional={!settings.mfa}
-              />
-              <small>
-                {t("Changes sign out other sessions.|更改后其他会话将退出。")}
-              </small>
-              {!settings.mfa && (
-                <details>
-                  <summary>
-                    {t("Authenticator setup key|验证器设置密钥")}
-                  </summary>
-                  <code>{settings.secret}</code>
-                </details>
-              )}
-              <button onClick={() => secure("mfa")}>
-                {t(
-                  settings.mfa
-                    ? "Disable MFA|关闭双重验证"
-                    : "Verify & enable MFA|验证并开启双重验证",
-                )}
-              </button>
-              <button onClick={() => secure("recovery")}>
-                {t(
-                  settings.recovery
-                    ? "Replace recovery key|替换恢复密钥"
-                    : "Generate recovery key|生成恢复密钥",
-                )}
-              </button>
-              {recovery && (
-                <div>
-                  {t("Save this key now|请立即保存此密钥")}
-                  <code className="block">{recovery}</code>
-                </div>
-              )}
-              <Field
-                label="Session duration in minutes (5–1440)|会话时长（5–1440 分钟）"
-                type="number"
-                id="minutes"
-                value={settings.minutes}
-              />
-              <button onClick={() => secure("sessions")}>
-                {t("Save & revoke other sessions|保存并撤销其他会话")}
-              </button>
-              {settings.linked ? (
-                <button onClick={() => secure("google")}>
-                  {t("Unlink Google|解除绑定 Google")}
-                </button>
-              ) : settings.google ? (
-                <Google
-                  client={settings.google}
-                  nonce={settings.googleLinkNonce}
-                  onToken={(credential) => secure("google", credential)}
-                />
-              ) : (
-                <small>
-                  {t(
-                    "To enable Google linking, configure GOOGLE_CLIENT_ID on the server.|在服务器配置 GOOGLE_CLIENT_ID 后可绑定 Google。",
-                  )}
-                </small>
-              )}
-            </form>
-          </article>
-        ) : (
-          (security.error?.message ?? "…")
-        ))}
       {tab === 2 && (
         <Table
           headers={["Time|时间", "IP", "Outcome|结果"]}
@@ -2897,146 +2897,6 @@ function Settings(p: Props) {
           rows={p.audit.map((r) => [date(r.created, state.timezone), r.action])}
         />
       )}
-    </>
-  );
-}
-const guides = [
-  [
-    "contacts",
-    "Numbers and consent|号码与同意",
-    "Use 09, +63 or an international number with country code. Pending and blocked contacts are excluded even when typed directly. Custom gateway callbacks can automatically block STOP replies. You can also block a number here. Use reply instructions only on two-way routes.|支持 09、+63 及国际号码。待确认和屏蔽号码不可发送。收到 STOP 请标记为 Blocked。仅双向路由可提示回复。",
-  ],
-  [
-    "compose",
-    "Encoding and estimates|编码与费用",
-    "GSM-7 uses 160 units, or 153 per multipart segment. Unicode uses 70 or 67. Estimates use personalized text and the first eligible route. Live sends reserve the price of every segment. Confirmed delivery posts the charge.|GSM-7 单段160单位，多段每段153。Unicode 为70或67。按替换后的内容和首选路由预估。实时发送按段冻结金额，确认送达后扣费。",
-  ],
-  [
-    "gateways",
-    "Provider setup|供应商设置",
-    "Laaffic requires App ID, key and secret. Add trusted SMPP host:port or HTTPS hostname to ORBIT_GATEWAY_HOSTS. HTTPS POST sends recipient, content, senderId and appId with X-API-Key and Bearer secret. Return JSON with messageId. To forward opt-outs to the receipt URL, post recipient and body with the receipt token. SMPP uses a transceiver bind and supports single-segment messages. Use certificate-validated TLS for public provider endpoints.|Laaffic 需要应用 ID、密钥和密码。将 SMPP 主机:端口或 HTTPS 域名加入 ORBIT_GATEWAY_HOSTS。HTTPS POST 发送 recipient、content、senderId、appId，使用 X-API-Key 和 Bearer 密钥。返回 messageId。SMPP 使用收发绑定，仅支持单段短信。公开端点使用验证证书的 TLS。",
-  ],
-  [
-    "reports",
-    "Receipts and failover|回执与故障转移",
-    "Custom routes accept POST /api/receipts/{gateway ID} with Bearer receipt token and JSON messageId and status (delivered or failed). Account Laaffic polls reports. Automatic routing tries alternatives on explicit SMPP rejection or HTTPS 401, 403 or 429. Verify unknown outcomes before retrying.|自定义网关支持 POST /api/receipts/{网关 ID}，使用 Bearer 回执令牌和 JSON messageId、status（delivered 或 failed）。账户 Laaffic 自动查询。SMPP 明确拒绝或 HTTPS 401、403、429 时尝试备用路由。重试前核对未知结果。",
-  ],
-  [
-    "campaigns",
-    "Scheduled sends|定时发送",
-    "Keep the API running. Recipients are fixed when queued. Consent, profile fields and routes are checked again at dispatch. Resuming an overdue campaign makes it eligible immediately.|请保持 API 运行。排队时确定收件人，发送前再核对同意状态、资料与路由。恢复逾期活动后可立即发送。",
-  ],
-  [
-    "backups",
-    "Recover studio data|恢复工作台数据",
-    "Keep the server vault key and an encrypted download separately. Verify and compare before restoring. Use a database backup for full account and transaction recovery.|分别保存服务器密钥和加密备份。恢复前先校验比较。完整账户和交易恢复需数据库备份。",
-  ],
-];
-function Help(p: Props) {
-  const { state, t } = p;
-  const [search, set] = useState("");
-  return (
-    <>
-      <input
-        placeholder={t("Search guides|搜索指南")}
-        onChange={(e) => set(e.target.value)}
-      />
-      <div className="pair">
-        {guides
-          .filter((g) =>
-            g.join(" ").toLowerCase().includes(search.toLowerCase()),
-          )
-          .map(([id, title, body]) => (
-            <article className="stack" key={id}>
-              <h2>
-                <Link href={path(id)}>{t(title)} ↗</Link>
-              </h2>
-              <p>{t(body)}</p>
-            </article>
-          ))}
-      </div>
-      <div className="line">
-        <h2>{t("Support tickets|支持工单")}</h2>
-        <button
-          onClick={() =>
-            p.edit(
-              <Editor
-                title="New ticket|新工单"
-                submit={(v) =>
-                  p.save({
-                    tickets: [
-                      {
-                        name: v.name,
-                        body: v.body,
-                        date: new Date().toISOString(),
-                        closed: false,
-                      },
-                      ...state.tickets,
-                    ],
-                  })
-                }
-              >
-                <Field label="Subject|主题" id="name" />
-                <label>
-                  {t("Details|详情")}
-                  <textarea name="body" required />
-                </label>
-              </Editor>,
-            )
-          }
-        >
-          + {t("Ticket|工单")}
-        </button>
-      </div>
-      <Table
-        headers={["Subject|主题", "Details|详情", "Status|状态", ""]}
-        rows={state.tickets.map((r) => [
-          r.name,
-          r.body,
-          r.closed ? "Closed" : "Open",
-          <button
-            onClick={() =>
-              p.save({
-                tickets: state.tickets.map((x) =>
-                  x === r ? { ...x, closed: !x.closed } : x,
-                ),
-              })
-            }
-          >
-            {t(r.closed ? "Reopen|重开" : "Close|关闭")}
-          </button>,
-        ])}
-      />
-      {!p.client && <TeamTickets />}
-    </>
-  );
-}
-function TeamTickets() {
-  const { user, token } = useAuth();
-  const query = useQuery<
-    { id: number; username: string; tickets: State["tickets"] }[]
-  >({
-    queryKey: ["teamTickets"],
-    enabled: user?.role === "admin",
-    queryFn: () => api("team-tickets", token),
-  });
-  if (user?.role !== "admin") return null;
-  return (
-    <>
-      <h2>Open client tickets</h2>
-      <Table
-        headers={["Client", "Subject", "Details", ""]}
-        rows={(query.data ?? []).flatMap((r) =>
-          r.tickets
-            .filter((x) => !x.closed)
-            .map((x) => [
-              r.username,
-              x.name,
-              x.body,
-              <Link href={`/admin/clients/${r.id}/studio/help`}>Open →</Link>,
-            ]),
-        )}
-      />
     </>
   );
 }

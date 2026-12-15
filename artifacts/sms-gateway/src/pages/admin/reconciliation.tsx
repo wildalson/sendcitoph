@@ -1,3 +1,4 @@
+import { amountText as heldAmount } from "@/lib/amount";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -45,11 +46,6 @@ interface QueuePage {
   page: number;
   pageSize: number;
   rows: Attempt[];
-}
-
-function heldAmount(decimal: string) {
-  const [whole, fraction = ""] = decimal.split(".");
-  return whole + "." + fraction.padEnd(6, "0");
 }
 
 function ReviewAttempt({
@@ -367,7 +363,7 @@ export default function AdminReconciliation() {
                   </TableCell>
                   <TableCell>
                     <time dateTime={row.createdAt}>
-                      {new Date(row.createdAt).toLocaleString()}
+                      {new Date(row.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
                     </time>
                   </TableCell>
                   <TableCell>

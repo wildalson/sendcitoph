@@ -86,7 +86,7 @@ export default function AdminSettings() {
                   ["Charge funds", "Confirmed delivery"],
                   [
                     "USD reporting",
-                    data.usdRate ? "₱" + data.usdRate + " / USD" : "Disabled",
+                    data.usdRate ? "₱" + data.usdRate.toFixed(2) + " / USD" : "Disabled",
                   ],
                 ],
               },

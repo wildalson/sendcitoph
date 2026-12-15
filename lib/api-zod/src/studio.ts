@@ -13,6 +13,9 @@ export function phone(value: string) {
   return undefined;
 }
 
+export const SMS_CHARACTER_LIMIT = 160;
+export const characterCount = (text: string) => Array.from(text).length;
+
 const basic =
   "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
 const extended = "\f^{}\\[~]|€";
@@ -206,6 +209,17 @@ export function plan(
     const country = phone(recipient)?.country;
     const supports = (codes: string) =>
       codes === "ALL" || codes.split(/,\s*/).includes(country ?? "");
+    // A simulation has no provider route. Only show a sender when the
+    // administrator has approved exactly one applicable identity.
+    const simulated =
+      c.gateway === "test" && !c.sender
+        ? state.senders.filter(
+            (s) =>
+              s.status === "Approved" &&
+              (!s.expiry || s.expiry >= today) &&
+              supports(s.countries),
+          )
+        : [];
     const content = c.body.replace(
       /\{\{(\w+)\}\}/g,
       (tag, key) =>
@@ -224,7 +238,10 @@ export function plan(
       )
       .map((g) => ({
         g,
-        sender: c.sender || g.sender,
+        sender:
+          c.sender ||
+          g.sender ||
+          (simulated.length === 1 ? simulated[0].name : ""),
         price:
           state.rates.find((r) => r.country === country && r.gateway === g.id)
             ?.rate ?? g.rate,
@@ -249,14 +266,19 @@ export function plan(
       );
     messages.push({ recipient, content, info, routes, known: !!record });
   }
-  const error = invalid
-    ? "Check invalid phone numbers"
-    : !messages.length
-      ? "No eligible recipients"
-      : messages.some((m) => !m.content.trim() || m.content.includes("{{"))
-        ? "Complete the message and missing contact fields"
-        : messages.some((m) => !m.routes.length)
-          ? "Check gateway coverage, sender approval and message length"
-          : "";
+  const tooLong =
+    characterCount(c.body) > SMS_CHARACTER_LIMIT ||
+    messages.some((m) => characterCount(m.content) > SMS_CHARACTER_LIMIT);
+  const error = tooLong
+    ? "SMS content must be 160 characters or fewer after personalization."
+    : invalid
+      ? "Check invalid phone numbers"
+      : !messages.length
+        ? "No eligible recipients"
+        : messages.some((m) => !m.content.trim() || m.content.includes("{{"))
+          ? "Complete the message and missing contact fields"
+          : messages.some((m) => !m.routes.length)
+            ? "Check gateway coverage, sender approval and message length"
+            : "";
   return { messages, excluded, invalid, error };
 }

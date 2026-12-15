@@ -2,7 +2,7 @@ import { pendingAdjustment, adjustClientWallet } from "./admin-client-wallet";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
-import { Plus, Search, Trash2, DollarSign, Eye, X, Plug } from "lucide-react";
+import { Plus, Search, Trash2, Eye, X, Plug } from "lucide-react";
 
 const DEFAULT_PERMS = {
   sendSms: true,
@@ -277,10 +277,10 @@ export default function AdminClients() {
                       ₱{c.balance.toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono">
-                      ₱{c.smsRate.toFixed(6)}
+                      ₱{c.smsRate.toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5 text-right text-muted-foreground">
-                      {new Date(c.createdAt).toLocaleDateString()}
+                      {new Date(c.createdAt).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" })}
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex items-center justify-center gap-1">
@@ -313,9 +313,9 @@ export default function AdminClients() {
                             setBalanceNote(pending?.description ?? "");
                           }}
                           className="p-1.5 rounded hover:bg-amber-500/10 text-muted-foreground hover:text-amber-700 transition-colors"
-                          title="Adjust balance"
+                          title="Add funds or deduct from balance"
                         >
-                          <DollarSign className="w-3.5 h-3.5" />
+                          <span className="flex items-center gap-1 whitespace-nowrap font-semibold text-primary"><Plus className="w-3.5 h-3.5" />Add funds</span>
                         </button>
                         <button
                           onClick={() => handleDelete(c.id, c.username)}

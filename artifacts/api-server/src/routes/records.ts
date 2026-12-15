@@ -38,6 +38,15 @@ router.get("/records/management", async (req, res) => {
     return d;
   };
   try {
+    if (req.query.export !== undefined && req.query.export !== "csv") {
+      res.status(400).json({ error: "Only CSV exports are supported" });
+      return;
+    }
+    const exportCsv = value("export") === "csv";
+    if (exportCsv && !can(user, "exportReports")) {
+      res.sendStatus(403);
+      return;
+    }
     const currency = value("currency") === "USD" ? "USD" : "PHP",
       rate = Number(process.env.ORBIT_USD_PHP_RATE);
     if (currency === "USD" && (!Number.isFinite(rate) || rate <= 0)) {
@@ -133,11 +142,6 @@ router.get("/records/management", async (req, res) => {
       sent = Number(t.sent ?? 0),
       successful = Number(t.successful ?? 0),
       failed = Number(t.failed ?? 0);
-    const exportCsv = value("export") === "csv";
-    if (exportCsv && !can(user, "exportReports")) {
-      res.sendStatus(403);
-      return;
-    }
     if (exportCsv && total > 10000) {
       res.status(422).json({
         error: "Narrow filters to 10,000 records or fewer for export",
@@ -216,7 +220,7 @@ router.get("/records/management", async (req, res) => {
               r.operator,
               r.recipient,
               r.result,
-              r.cost,
+              r.cost.toFixed(2),
               r.createdTime,
               r.sendingTime,
               r.content,

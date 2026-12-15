@@ -18,7 +18,7 @@ function exportCsv(records: any[]) {
     r.id, r.clientName, r.productName, r.operator, r.recipient, r.senderId,
     `"${(r.messageContent ?? "").replace(/"/g, '""')}"`,
     RESULT_LABELS[r.sendResult] ?? r.sendResult, r.failReason ?? "", r.cost.toFixed(2),
-    r.deliveryLatency ?? "", new Date(r.createdAt).toLocaleString(),
+    r.deliveryLatency ?? "", new Date(r.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" }),
   ]);
   const csv = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -119,7 +119,7 @@ export default function AdminLogs() {
                     </td>
                     <td className="px-3 py-2.5 text-foreground">{r.operator || "Unknown"}</td>
                     <td className="px-3 py-2.5 font-mono text-foreground">{r.recipient}</td>
-                    <td className="px-3 py-2.5 text-foreground">{r.senderId || "Laaffic default"}</td>
+                    <td className="px-3 py-2.5 text-foreground">{r.senderId || "Provider default"}</td>
                     <td className="px-3 py-2.5 max-w-[180px] text-foreground"><span className="line-clamp-2 leading-relaxed">{r.messageContent || "—"}</span></td>
                     <td className="px-3 py-2.5">
                       <span className={`px-1.5 py-0.5 rounded border ${RESULT_STYLES[r.sendResult] ?? ""}`}>{RESULT_LABELS[r.sendResult] ?? r.sendResult}</span>
@@ -134,7 +134,7 @@ export default function AdminLogs() {
                       ) : "—"}
                     </td>
                     <td className="px-3 py-2.5 text-right text-muted-foreground">
-                      {new Date(r.createdAt).toLocaleString("en-US", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}
+                      {new Date(r.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}
                     </td>
                   </tr>
                 ))

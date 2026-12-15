@@ -25,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import StudioNav from "./StudioNav";
 import ProfileModal from "@/components/ProfileModal";
+import ManilaClock from "./ManilaClock";
 import Brand from "@/components/Brand";
 import { formatPhp, useClientSummary } from "@/components/ClientWallet";
 
@@ -59,7 +60,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen bg-background flex flex-col">
       {/* Top Nav */}
-      <header className="h-14 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-4 shrink-0 z-50">
+      <header className="h-14 bg-sidebar border-b border-sidebar-border flex items-center px-2 sm:px-4 gap-1.5 sm:gap-4 shrink-0 z-50">
         <Link
           href="/"
           aria-label="SendcitoPH home"
@@ -74,7 +75,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             const Icon = item.icon;
             const active =
               location === item.href ||
-              (item.href !== "/" && location.startsWith(item.href));
+              (item.href !== "/" && location !== "/tasks/new" && location.startsWith(item.href));
             return (
               <Link key={item.href} href={item.href}>
                 <span
@@ -97,7 +98,8 @@ export default function Layout({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        <div className="flex items-center gap-3 ml-auto">
+        <div className="flex items-center gap-1.5 sm:gap-3 ml-auto">
+          <ManilaClock />
           {/* Language toggle */}
           <button
             onClick={toggleLang}
@@ -154,8 +156,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center">
                 <User className="w-3.5 h-3.5 text-primary" />
               </div>
-              <span className="hidden xl:block">{user?.username}</span>
-              <ChevronDown className="w-3 h-3" />
+              <span className="hidden 2xl:block max-w-28 truncate">{user?.username}</span>
+              <ChevronDown className="hidden sm:block w-3 h-3" />
             </button>
             {userMenuOpen && (
               <div className="absolute right-0 top-full mt-1 w-56 bg-popover border border-popover-border rounded shadow-lg z-50">
@@ -265,7 +267,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               const Icon = item.icon;
               const active =
                 location === item.href ||
-                (item.href !== "/" && location.startsWith(item.href));
+                (item.href !== "/" && location !== "/tasks/new" && location.startsWith(item.href));
               return (
                 <Link key={item.href} href={item.href}>
                   <span

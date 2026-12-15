@@ -546,6 +546,17 @@ summary {
   }
 }
 @media (max-width: 580px) {
+  .studioNav {
+    justify-content: space-between;
+    padding-inline: 8px;
+    gap: 0;
+  }
+  .studioNav a {
+    flex-direction: column;
+    gap: 4px;
+    padding: 5px 8px;
+    font-size: 11px;
+  }
   .studio .pair {
     grid-template-columns: 1fr;
   }

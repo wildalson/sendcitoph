@@ -309,7 +309,8 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
           },
           new Date(),
         );
-      await expect(portal("a".repeat(161))).rejects.toThrow(/Insufficient/);
+      await expect(portal("a".repeat(161))).rejects.toThrow(/160 characters/);
+      await expect(portal("好".repeat(71))).rejects.toThrow(/Insufficient/);
       expect((await snapshot(f)).wallet.reserved).toBe(rate);
       await portal("one");
       expect((await snapshot(f)).wallet.reserved).toBe("0.246914");

@@ -38,7 +38,7 @@ export default function StatsPage() {
             { label: t("delivered"),    value: stats.totalDelivered.toLocaleString(), color: "text-green-700" },
             { label: t("failed"),       value: stats.totalFailed.toLocaleString(),  color: "text-destructive" },
             { label: t("deliveryRate"), value: `${stats.deliveryRate}%`,            color: "text-primary" },
-            { label: t("totalCost"),    value: `₱${stats.totalCost.toFixed(4)}`,    color: "text-amber-700" },
+            { label: t("totalCost"),    value: `₱${stats.totalCost.toFixed(2)}`,    color: "text-amber-700" },
             { label: t("avgLatency"),   value: `${stats.avgLatencyMs}ms`,           color: "text-blue-700" },
           ].map((s) => (
             <div key={s.label} className="bg-card border border-card-border rounded-lg p-3">
@@ -102,7 +102,7 @@ export default function StatsPage() {
                     <div className={`w-full rounded-t ${item.color}`} style={{ height: `${Math.max(pct, 2)}%` }} />
                   </div>
                   <span className="text-xs text-muted-foreground">{item.label}</span>
-                  <span className="text-xs text-muted-foreground">{pct.toFixed(1)}%</span>
+                  <span className="text-xs text-muted-foreground">{pct.toFixed(2)}%</span>
                 </div>
               );
             })}

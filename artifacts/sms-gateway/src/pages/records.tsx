@@ -122,7 +122,7 @@ export default function RecordsPage() {
     }
   }
   const money = (n: number) =>
-    data?.currency === "USD" ? `$${n.toFixed(6)}` : formatPhp(n.toFixed(6));
+    data?.currency === "USD" ? `$${n.toFixed(2)}` : formatPhp(n);
   const s = data?.summary;
   const simulated = data ? data.total - data.summary.totalSent : 0;
   const headers = [
@@ -297,7 +297,7 @@ export default function RecordsPage() {
         delivery is resolved. Operator names may be estimated from number
         prefixes.
         {data?.rate
-          ? ` USD display at ₱${data.rate}/USD; ledger remains PHP.`
+          ? ` USD display at ₱${data.rate.toFixed(2)}/USD. The ledger uses PHP.`
           : ""}
       </p>
       {error && (

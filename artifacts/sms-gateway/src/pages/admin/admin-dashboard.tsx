@@ -327,10 +327,10 @@ export default function AdminDashboard() {
                       ₱{c.balance.toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono">
-                      ₱{c.smsRate.toFixed(6)}
+                      ₱{c.smsRate.toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5 text-right text-muted-foreground">
-                      {new Date(c.createdAt).toLocaleDateString()}
+                      {new Date(c.createdAt).toLocaleDateString("en-PH", { timeZone: "Asia/Manila" })}
                     </td>
                   </tr>
                 ))

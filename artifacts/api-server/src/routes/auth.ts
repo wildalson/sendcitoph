@@ -347,7 +347,9 @@ router.put("/profile", async (req, res) => {
       !(await secondFactor(user.id, settings ?? undefined, code)))
   ) {
     res.status(403).json({
-      error: "Confirm your current password and authenticator code",
+      error: settings?.totp
+        ? "Confirm your current password and authenticator code"
+        : "Confirm your current password",
       mfa: !!settings?.totp,
     });
     return;

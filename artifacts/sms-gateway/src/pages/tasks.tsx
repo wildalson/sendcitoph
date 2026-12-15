@@ -239,10 +239,10 @@ export default function TasksPage() {
                       {task.failedCount.toLocaleString()}
                     </td>
                     <td className="px-4 py-3 text-right font-mono">
-                      ₱{task.cost.toFixed(4)}
+                      ₱{task.cost.toFixed(2)}
                     </td>
                     <td className="px-4 py-3 text-right text-muted-foreground">
-                      {new Date(task.createdAt).toLocaleString("en-US", {
+                      {new Date(task.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila",
                         month: "2-digit",
                         day: "2-digit",
                         hour: "2-digit",
