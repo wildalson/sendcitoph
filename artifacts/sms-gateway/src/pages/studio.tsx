@@ -135,7 +135,11 @@ function download(name: string, data: string) {
 async function sheet(rows: object[], filename: string) {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "OrbitSMS");
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(rows),
+    "SendcitoPH",
+  );
   XLSX.writeFile(wb, filename);
 }
 async function readSheet(file: File) {
@@ -1854,7 +1858,7 @@ function Connections(p: Props) {
             value={g?.sender}
           />
           <Field
-            label="PHP / segment|每段价格"
+            label="Supplier cost (PHP / segment)|供应商每段成本"
             id="rate"
             type="number"
             value={g?.rate}
@@ -2021,11 +2025,18 @@ function Connections(p: Props) {
     </>
   ) : (
     <>
+      <p className="text-xs text-muted-foreground">
+        Provider settings are private. Adding a dedicated route replaces the
+        legacy account-level Laaffic fallback for future submissions. Verify the
+        route before enabling live traffic.
+      </p>
       <div className="line">
         <Link href="/admin/studio/help">
           {t("Routing & receipt setup|路由与回执设置")} ↗
         </Link>
-        <button onClick={() => gateway()}>+ {t("Gateway|网关")}</button>
+        <button onClick={() => gateway()}>
+          + {t("Provider route|供应商路由")}
+        </button>
       </div>
       <Table
         headers={[

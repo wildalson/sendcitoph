@@ -211,7 +211,7 @@ export function startSmppServer() {
             bound = auth;
             receiver = pdu.command === "bind_transceiver";
             clearTimeout(bindDeadline);
-            answer(pdu, 0, { system_id: "OrbitSMS" });
+            answer(pdu, 0, { system_id: "SendcitoPH" });
             return;
           }
           if (!bound) {

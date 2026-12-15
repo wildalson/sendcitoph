@@ -11,7 +11,7 @@ import {
 } from "../lib/email-otp";
 import { security } from "@workspace/db";
 import { lt, sql } from "drizzle-orm";
-import { can, getClientPermissions } from "@workspace/api-zod/permissions";
+import { getClientPermissions } from "@workspace/api-zod/permissions";
 import { Router } from "express";
 import { db, loginAuditTable, usersTable } from "@workspace/db";
 import { and, eq, or } from "drizzle-orm";
@@ -46,14 +46,10 @@ function formatUser(user: any) {
     emailVerified: user.emailVerified ?? false,
     phoneVerified: user.phoneVerified ?? false,
     smppHost: user.smppHost ? "configured" : null,
-    smppPort: user.smppPort ?? null,
+    smppPort: user.smppPort ? "configured" : null,
     smppSystemId: user.smppSystemId ? "configured" : null,
     smppPassword: user.smppPassword ? "configured" : null,
-    httpApiKey: user.httpApiKey
-      ? can(user, "accessApiCredentials")
-        ? user.httpApiKey
-        : "configured"
-      : null,
+    httpApiKey: user.httpApiKey ? "configured" : null,
     createdAt: user.createdAt,
   };
 }
@@ -152,26 +148,22 @@ router.post("/auth/register/send-otp", async (req, res) => {
   }
   const result = await issueEmailOtp("registration:" + email, email);
   if (result !== "sent") {
-    res
-      .status(result === "rate" ? 429 : 503)
-      .json({
-        error:
-          result === "rate"
-            ? "Wait one minute before resending"
-            : "Email delivery unavailable",
-      });
+    res.status(result === "rate" ? 429 : 503).json({
+      error:
+        result === "rate"
+          ? "Wait one minute before resending"
+          : "Email delivery unavailable",
+    });
     return;
   }
   res.json({ message: "Verification code sent" });
 });
 router.post("/auth/register", async (req, res) => {
   if (process.env.ENABLE_PUBLIC_REGISTRATION !== "true") {
-    res
-      .status(403)
-      .json({
-        error:
-          "Public registration is disabled. Please contact the administrator.",
-      });
+    res.status(403).json({
+      error:
+        "Public registration is disabled. Please contact the administrator.",
+    });
     return;
   }
   const parsed = RegisterBody.safeParse(req.body);
@@ -187,12 +179,10 @@ router.post("/auth/register", async (req, res) => {
     !email ||
     !validNewPassword(password)
   ) {
-    res
-      .status(400)
-      .json({
-        error:
-          "Use a valid email, username (3–40 characters), and password of 10–72 UTF-8 bytes",
-      });
+    res.status(400).json({
+      error:
+        "Use a valid email, username (3–40 characters), and password of 10–72 UTF-8 bytes",
+    });
     return;
   }
   if (!checkLoginRateLimit("register-confirm:" + getClientIp(req))) {
@@ -238,12 +228,10 @@ router.post("/auth/register", async (req, res) => {
     res.status(400).json({ error: result.error });
     return;
   }
-  res
-    .status(201)
-    .json({
-      token: await generateToken(result.user.id),
-      user: formatUser(result.user),
-    });
+  res.status(201).json({
+    token: await generateToken(result.user.id),
+    user: formatUser(result.user),
+  });
 });
 
 router.get("/auth/me", async (req, res) => {

@@ -1,17 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
-import {
-  Plus,
-  Search,
-  Trash2,
-  DollarSign,
-  Eye,
-  X,
-  Plug,
-  Wifi,
-  WifiOff,
-} from "lucide-react";
+import { Plus, Search, Trash2, DollarSign, Eye, X, Plug } from "lucide-react";
 
 const DEFAULT_PERMS = {
   sendSms: true,
@@ -34,17 +24,6 @@ interface ClientForm {
   permissions: typeof DEFAULT_PERMS;
 }
 
-type ConnType = "http" | "smpp";
-
-interface ConnForm {
-  connType: ConnType;
-  apiKey: string;
-  apiSecret: string;
-  host: string;
-  port: string;
-  appId: string;
-}
-
 const EMPTY_FORM: ClientForm = {
   username: "",
   email: "",
@@ -55,24 +34,6 @@ const EMPTY_FORM: ClientForm = {
   balance: 0,
   permissions: { ...DEFAULT_PERMS },
 };
-
-const EMPTY_CONN: ConnForm = {
-  connType: "http",
-  apiKey: "",
-  apiSecret: "",
-  host: "",
-  port: "2775",
-  appId: "",
-};
-
-function isConnected(c: any): boolean {
-  return !!(c.smppHost || c.httpApiKey);
-}
-
-function inferConnType(c: any): ConnType {
-  if (c.httpApiKey) return "smpp";
-  return "http";
-}
 
 export default function AdminClients() {
   const { token } = useAuth();
@@ -93,14 +54,6 @@ export default function AdminClients() {
   const [balanceAmount, setBalanceAmount] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
   const [balanceSaving, setBalanceSaving] = useState(false);
-
-  const [connModal, setConnModal] = useState<{
-    id: number;
-    username: string;
-  } | null>(null);
-  const [connForm, setConnForm] = useState<ConnForm>(EMPTY_CONN);
-  const [connSaving, setConnSaving] = useState(false);
-  const [connError, setConnError] = useState("");
 
   async function loadClients() {
     setLoading(true);
@@ -190,62 +143,6 @@ export default function AdminClients() {
     }
   }
 
-  async function handleConnSave() {
-    if (!connModal) return;
-    setConnSaving(true);
-    setConnError("");
-
-    let payload: Record<string, string> = {};
-    if (connForm.connType === "http") {
-      payload = {
-        smppSystemId: connForm.apiKey,
-        smppPassword: connForm.apiSecret,
-        smppHost: connForm.host,
-        smppPort: connForm.port,
-        httpApiKey: "",
-      };
-    } else {
-      payload = {
-        httpApiKey: connForm.appId,
-        smppSystemId: connForm.apiKey,
-        smppPassword: connForm.apiSecret,
-        smppHost: connForm.host,
-        smppPort: connForm.port,
-      };
-    }
-
-    const r = await fetch(`/api/admin/clients/${connModal.id}`, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    const data = await r.json();
-    setConnSaving(false);
-    if (!r.ok) {
-      setConnError(data.error ?? "Failed to save connection");
-      return;
-    }
-    setConnModal(null);
-    loadClients();
-  }
-
-  function openConnModal(c: any) {
-    const ctype = inferConnType(c);
-    setConnForm({
-      connType: ctype,
-      apiKey: c.smppSystemId ?? "",
-      apiSecret: c.smppPassword ?? "",
-      host: c.smppHost ?? "",
-      port: c.smppPort ?? "2775",
-      appId: c.httpApiKey ?? "",
-    });
-    setConnError("");
-    setConnModal({ id: c.id, username: c.username });
-  }
-
   const filtered = clients.filter(
     (c) =>
       c.username.toLowerCase().includes(search.toLowerCase()) ||
@@ -258,7 +155,7 @@ export default function AdminClients() {
     sendBulkSms: "Bulk SMS",
     uploadContacts: "Upload Contacts",
     viewDeliveryReports: "Delivery Reports",
-    accessApiCredentials: "API Credentials",
+    accessApiCredentials: "Assigned API access",
     useSenderId: "Sender ID",
     exportReports: "Export Reports",
   };
@@ -315,7 +212,7 @@ export default function AdminClients() {
                   Account
                 </th>
                 <th className="text-left px-4 py-3 text-muted-foreground font-medium">
-                  Connection
+                  Provider routes
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
                   Balance (₱)
@@ -376,15 +273,12 @@ export default function AdminClients() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5">
-                      {isConnected(c) ? (
-                        <span className="flex items-center gap-1 text-green-400 text-xs">
-                          <Wifi className="w-3 h-3" /> Connected
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1 text-amber-400 text-xs">
-                          <WifiOff className="w-3 h-3" /> Pending Setup
-                        </span>
-                      )}
+                      <Link
+                        href={`/admin/clients/${c.id}/studio/gateways`}
+                        className="text-primary hover:underline"
+                      >
+                        Manage provider routes
+                      </Link>
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-primary">
                       ₱{c.balance.toFixed(2)}
@@ -405,13 +299,13 @@ export default function AdminClients() {
                             <Eye className="w-3.5 h-3.5" />
                           </span>
                         </Link>
-                        <button
-                          onClick={() => openConnModal(c)}
+                        <Link
+                          href={`/admin/clients/${c.id}/studio/gateways`}
+                          title="Configure provider routes"
                           className="p-1.5 rounded hover:bg-primary/10 text-muted-foreground hover:text-primary transition-colors"
-                          title="Set Channel"
                         >
                           <Plug className="w-3.5 h-3.5" />
-                        </button>
+                        </Link>
                         <button
                           onClick={() => {
                             setBalanceModal({
@@ -570,216 +464,6 @@ export default function AdminClients() {
                 className="flex-1 px-3 py-2 rounded bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50"
               >
                 {saving ? "Creating..." : "Create Client"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Set Channel modal — HTTP / SMPP tabs */}
-      {connModal && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-card-border rounded-lg w-full max-w-md shadow-xl">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">
-                  Set Channel Connection
-                </h2>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Client:{" "}
-                  <span className="text-foreground font-medium">
-                    {connModal.username}
-                  </span>
-                </p>
-              </div>
-              <button onClick={() => setConnModal(null)}>
-                <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
-              </button>
-            </div>
-
-            {/* Connection type tab selector */}
-            <div className="flex border-b border-border px-5 pt-4 gap-1">
-              {(["http", "smpp"] as ConnType[]).map((ct) => (
-                <button
-                  key={ct}
-                  onClick={() => setConnForm((f) => ({ ...f, connType: ct }))}
-                  className={`px-4 py-2 text-xs font-semibold rounded-t border-b-2 transition-colors ${
-                    connForm.connType === ct
-                      ? "border-primary text-primary bg-primary/5"
-                      : "border-transparent text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {ct.toUpperCase()}
-                </button>
-              ))}
-            </div>
-
-            <div className="p-5 space-y-3">
-              {connError && (
-                <div className="px-3 py-2 rounded bg-destructive/10 border border-destructive/30 text-destructive text-xs">
-                  {connError}
-                </div>
-              )}
-
-              {connForm.connType === "http" ? (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      API Key
-                    </label>
-                    <input
-                      type="text"
-                      value={connForm.apiKey}
-                      placeholder="e.g. client_api_key_01"
-                      onChange={(e) =>
-                        setConnForm((f) => ({ ...f, apiKey: e.target.value }))
-                      }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      API Secret
-                    </label>
-                    <input
-                      type="password"
-                      value={connForm.apiSecret}
-                      placeholder="••••••••"
-                      onChange={(e) =>
-                        setConnForm((f) => ({
-                          ...f,
-                          apiSecret: e.target.value,
-                        }))
-                      }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">
-                        Host
-                      </label>
-                      <input
-                        type="text"
-                        value={connForm.host}
-                        placeholder="api.example.com"
-                        onChange={(e) =>
-                          setConnForm((f) => ({ ...f, host: e.target.value }))
-                        }
-                        className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">
-                        Port
-                      </label>
-                      <input
-                        type="text"
-                        value={connForm.port}
-                        placeholder="443"
-                        onChange={(e) =>
-                          setConnForm((f) => ({ ...f, port: e.target.value }))
-                        }
-                        className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      App ID
-                    </label>
-                    <input
-                      type="text"
-                      value={connForm.appId}
-                      placeholder="e.g. app_001"
-                      onChange={(e) =>
-                        setConnForm((f) => ({ ...f, appId: e.target.value }))
-                      }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      API Key
-                    </label>
-                    <input
-                      type="text"
-                      value={connForm.apiKey}
-                      placeholder="e.g. orbit_smpp_key"
-                      onChange={(e) =>
-                        setConnForm((f) => ({ ...f, apiKey: e.target.value }))
-                      }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      API Secret
-                    </label>
-                    <input
-                      type="password"
-                      value={connForm.apiSecret}
-                      placeholder="••••••••"
-                      onChange={(e) =>
-                        setConnForm((f) => ({
-                          ...f,
-                          apiSecret: e.target.value,
-                        }))
-                      }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">
-                        Host
-                      </label>
-                      <input
-                        type="text"
-                        value={connForm.host}
-                        placeholder="192.168.1.100"
-                        onChange={(e) =>
-                          setConnForm((f) => ({ ...f, host: e.target.value }))
-                        }
-                        className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">
-                        Port
-                      </label>
-                      <input
-                        type="text"
-                        value={connForm.port}
-                        placeholder="2775"
-                        onChange={(e) =>
-                          setConnForm((f) => ({ ...f, port: e.target.value }))
-                        }
-                        className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="flex gap-2 px-5 py-4 border-t border-border">
-              <button
-                onClick={() => setConnModal(null)}
-                className="flex-1 px-3 py-2 rounded border border-border text-xs text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConnSave}
-                disabled={connSaving}
-                className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50"
-              >
-                <Plug className="w-3 h-3" />
-                {connSaving ? "Saving..." : "Save Connection"}
               </button>
             </div>
           </div>

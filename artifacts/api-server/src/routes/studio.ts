@@ -98,7 +98,12 @@ async function workspace(tx: Tx, user: User) {
     priority: 100,
     enabled: true,
   };
-  if (user.httpApiKey && user.smppSystemId && user.smppPassword)
+  if (
+    saved.length === 0 &&
+    user.httpApiKey &&
+    user.smppSystemId &&
+    user.smppPassword
+  )
     gateways.push({
       ...base,
       id: "account",

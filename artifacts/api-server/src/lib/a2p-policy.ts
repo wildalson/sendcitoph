@@ -59,3 +59,10 @@ export function validateSubmit(recipient: unknown, body: unknown) {
     throw new A2pError(422, "A single complete SMS segment is required");
   return { number, body };
 }
+
+// Customer API applications are provisioned exclusively by the operator.
+export function mayProvisionApplication(
+  actor: { role?: string } | null | undefined,
+) {
+  return actor?.role === "admin";
+}

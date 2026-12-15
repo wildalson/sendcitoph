@@ -57,8 +57,8 @@ export async function issueEmailOtp(key: string, email: string) {
       body: JSON.stringify({
         from: process.env.ORBIT_EMAIL_FROM,
         to: [email],
-        subject: "Orbit SMS verification code",
-        text: `Your Orbit SMS verification code is ${code}. It expires in 10 minutes. Do not share this code.`,
+        subject: "SendcitoPH verification code",
+        text: `Your SendcitoPH verification code is ${code}. It expires in 10 minutes. Do not share this code.`,
       }),
       signal: AbortSignal.timeout(15000),
       redirect: "error",

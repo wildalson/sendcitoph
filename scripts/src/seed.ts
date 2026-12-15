@@ -10,7 +10,7 @@ const users = [
     username: "admin",
     password: hashPassword("admin123"),
     email: "admin@orbitsms.com",
-    companyName: "OrbitSMS",
+    companyName: "SendcitoPH",
     role: "admin" as const,
     status: "active" as const,
     balance: "0",

@@ -1,5 +1,5 @@
 [Unit]
-Description=Orbit SMS API and message worker
+Description=SendcitoPH API and message worker
 After=network-online.target
 Wants=network-online.target
 [Service]

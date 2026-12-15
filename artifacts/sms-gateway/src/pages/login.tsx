@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowRight, Eye, EyeOff, Orbit, Languages } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Send, Languages } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang } from "@/hooks/useLang";
 export function useText() {
@@ -78,7 +78,7 @@ export default function Login() {
   useEffect(() => {
     api("auth/options")
       .then(setOptions)
-      .catch(() => setNotice("OrbitSMS API unavailable"));
+      .catch(() => setNotice("SendcitoPH API unavailable"));
   }, []);
   function change(next: string) {
     setMode(next);
@@ -140,8 +140,8 @@ export default function Login() {
       <section>
         <header>
           <strong>
-            <Orbit />
-            Orbit<span>SMS</span>
+            <Send />
+            Sendcito<span>PH</span>
           </strong>
           <button onClick={() => setLang(lang === "en" ? "zh" : "en")}>
             <Languages size={17} /> {lang === "en" ? "中文" : "English"}
@@ -163,7 +163,7 @@ export default function Login() {
                   ? "Use your one-time recovery key or contact your administrator.|使用一次性恢复密钥，或联系管理员。"
                   : signing
                     ? "Sign in to your messaging workspace.|登录短信工作区。"
-                    : "Set up your OrbitSMS account.|设置 OrbitSMS 账户。",
+                    : "Set up your SendcitoPH account.|设置 SendcitoPH 账户。",
               )}
             </p>
           </div>

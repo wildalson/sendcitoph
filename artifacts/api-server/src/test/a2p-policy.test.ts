@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   allowedIp,
+  mayProvisionApplication,
   equalCredential,
   generateCredentials,
   hashCredential,
@@ -10,6 +11,12 @@ import {
 import { createRequire } from "node:module";
 const smpp = createRequire(import.meta.url)("smpp");
 describe("A2P integration policy (no app or network)", () => {
+  it("permits only administrators to provision or change client applications", () => {
+    expect(mayProvisionApplication({ role: "admin" })).toBe(true);
+    expect(mayProvisionApplication({ role: "client" })).toBe(false);
+    expect(mayProvisionApplication(undefined)).toBe(false);
+    expect(mayProvisionApplication({ role: "operator" })).toBe(false);
+  });
   it("creates separate random HTTP and SMPP secrets of compatible length", () => {
     const a = generateCredentials(),
       b = generateCredentials();

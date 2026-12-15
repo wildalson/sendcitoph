@@ -18,6 +18,7 @@ import {
   generateCredentials,
   hashCredential,
   integrationEnabled,
+  mayProvisionApplication,
   parseIps,
 } from "../lib/a2p-policy";
 import { queueA2p } from "./studio";
@@ -174,7 +175,7 @@ const applicationFields = {
 function actorOf(req: Request) {
   return (req as any).user;
 }
-function mayManage(req: Request) {
+function mayView(req: Request) {
   const actor = actorOf(req);
   return (
     actor.role === "admin" ||
@@ -183,7 +184,7 @@ function mayManage(req: Request) {
 }
 a2pAdmin.get("/applications", async (req, res) => {
   try {
-    if (!mayManage(req)) throw new A2pError(403, "API management disabled");
+    if (!mayView(req)) throw new A2pError(403, "API access disabled");
     const actor = actorOf(req);
     const rows = await db
       .select(applicationFields)
@@ -241,12 +242,12 @@ function fields(body: any) {
 }
 a2pAdmin.post("/applications", async (req, res) => {
   try {
-    const actor = actorOf(req);
-    if (!mayManage(req)) throw new A2pError(403, "API management disabled");
+    if (!mayProvisionApplication(actorOf(req)))
+      throw new A2pError(403, "Only administrators can configure applications");
     const config = fields(req.body);
     if (config.accountType === "BOTH")
       throw new A2pError(400, "Choose HTTP or SMPP");
-    const owner = actor.role === "admin" ? Number(req.body.owner) : actor.id;
+    const owner = Number(req.body.owner);
     if (!Number.isSafeInteger(owner) || owner < 1)
       throw new A2pError(400, "Choose client");
     const result = await db.transaction(async (tx) => {
@@ -260,7 +261,7 @@ a2pAdmin.post("/applications", async (req, res) => {
         user.status !== "active" ||
         !can(user, "accessApiCredentials")
       )
-        throw new A2pError(403, "Client API management disabled");
+        throw new A2pError(403, "Client API access disabled");
       const [count] = await tx
         .select({ count: sql<number>`count(*)` })
         .from(a2pAccounts)
@@ -278,16 +279,14 @@ a2pAdmin.post("/applications", async (req, res) => {
           type: "WS",
         })
         .returning();
-      await tx
-        .insert(a2pAccounts)
-        .values({
-          ...config,
-          owner,
-          product: product.id,
-          systemId,
-          httpHash: hashCredential(creds.http),
-          smppHash: hashCredential(creds.smpp),
-        });
+      await tx.insert(a2pAccounts).values({
+        ...config,
+        owner,
+        product: product.id,
+        systemId,
+        httpHash: hashCredential(creds.http),
+        smppHash: hashCredential(creds.smpp),
+      });
       return {
         systemId,
         productId: product.id,
@@ -301,9 +300,9 @@ a2pAdmin.post("/applications", async (req, res) => {
 });
 a2pAdmin.put("/applications/:id", async (req, res) => {
   try {
-    if (!mayManage(req)) throw new A2pError(403, "API management disabled");
-    const actor = actorOf(req),
-      config = fields(req.body),
+    if (!mayProvisionApplication(actorOf(req)))
+      throw new A2pError(403, "Only administrators can configure applications");
+    const config = fields(req.body),
       rotate = req.body.rotate === true;
     const result = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -311,8 +310,7 @@ a2pAdmin.put("/applications/:id", async (req, res) => {
         .from(a2pAccounts)
         .where(eq(a2pAccounts.systemId, req.params.id))
         .for("update");
-      if (!row || (actor.role !== "admin" && row.owner !== actor.id))
-        throw new A2pError(404, "Application not found");
+      if (!row) throw new A2pError(404, "Application not found");
       if (
         row.accountType !== config.accountType ||
         row.productType !== config.productType
@@ -331,7 +329,7 @@ a2pAdmin.put("/applications/:id", async (req, res) => {
           user.status !== "active" ||
           !can(user, "accessApiCredentials"))
       )
-        throw new A2pError(403, "Client API management disabled");
+        throw new A2pError(403, "Client API access disabled");
       const creds = generateCredentials();
       await tx
         .update(a2pAccounts)

@@ -93,7 +93,7 @@ function Applications({ clientId }: { clientId?: number }) {
     void load();
   }, [token, clientId]);
   async function save(rotate = false) {
-    if (!form) return;
+    if (!admin || !form) return;
     setBusy(true);
     setError("");
     try {
@@ -128,30 +128,46 @@ function Applications({ clientId }: { clientId?: number }) {
     <div className="p-5 space-y-4 max-w-[1500px] mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">API Management</h1>
+          <h1 className="text-xl font-semibold">
+            {admin ? "Client API Provisioning" : "Assigned API Connections"}
+          </h1>
           <p className="text-xs text-muted-foreground">
             {platform ? "Gateway enabled" : "Gateway not enabled on server"} ·
-            SMPP TLS port {port || "not configured"}
+            {admin ||
+            rows.some(
+              (r) => r.accountType === "SMPP" || r.accountType === "BOTH",
+            )
+              ? `SMPP TLS port ${port || "not configured"}`
+              : "Administrator-managed"}
           </p>
         </div>
-        <button
-          className={button}
-          onClick={() => {
-            setEdit(null);
-            setForm({ ...initial, owner: clientId });
-            setSecret(null);
-          }}
-        >
-          <Plus className="inline mr-2" size={15} />
-          Create HTTP / SMPP
-        </button>
+        {admin && (
+          <button
+            className={button}
+            onClick={() => {
+              setEdit(null);
+              setForm({ ...initial, owner: clientId });
+              setSecret(null);
+            }}
+          >
+            <Plus className="inline mr-2" size={15} />
+            Assign HTTP / SMPP
+          </button>
+        )}
       </div>
       {error && (
         <p role="alert" className="text-sm text-red-400">
           {error}
         </p>
       )}
-      {form && (
+      {!admin && (
+        <p className="text-sm text-muted-foreground">
+          Your SendcitoPH administrator assigns connection credentials and
+          manages all provider settings. Contact support to request a change or
+          a new secret.
+        </p>
+      )}
+      {admin && form && (
         <form
           className="bg-card border border-border rounded-lg p-4 space-y-4"
           onSubmit={(e) => {
@@ -286,7 +302,7 @@ function Applications({ clientId }: { clientId?: number }) {
           </div>
         </form>
       )}
-      {secret && (
+      {admin && secret && (
         <section className="border border-amber-500/50 bg-card rounded p-4 space-y-2">
           <h2 className="font-semibold text-amber-400">Save credentials now</h2>
           <p className="text-xs text-muted-foreground">
@@ -344,7 +360,7 @@ function Applications({ clientId }: { clientId?: number }) {
                 "API secret",
                 "Status",
                 "Product ID",
-                "Action",
+                ...(admin ? ["Action"] : []),
               ].map((h) => (
                 <th key={h} className="text-left p-3 font-medium">
                   {h}
@@ -355,7 +371,7 @@ function Applications({ clientId }: { clientId?: number }) {
           <tbody>
             {loading ? (
               <tr>
-                <td className="p-4" colSpan={admin ? 7 : 6}>
+                <td className="p-4" colSpan={admin ? 7 : 5}>
                   Loading...
                 </td>
               </tr>
@@ -363,9 +379,9 @@ function Applications({ clientId }: { clientId?: number }) {
               <tr>
                 <td
                   className="p-4 text-muted-foreground"
-                  colSpan={admin ? 7 : 6}
+                  colSpan={admin ? 7 : 5}
                 >
-                  No applications
+                  No assigned applications
                 </td>
               </tr>
             ) : (
@@ -389,7 +405,9 @@ function Applications({ clientId }: { clientId?: number }) {
                   </td>
                   <td className="p-3 font-mono">{r.systemId}</td>
                   <td className="p-3 text-muted-foreground">
-                    •••••••• (rotate to reveal new)
+                    {admin
+                      ? "•••••••• (rotate to reveal new)"
+                      : "Provided by administrator"}
                   </td>
                   <td
                     className={`p-3 ${r.enabled ? "text-green-400" : "text-muted-foreground"}`}
@@ -397,19 +415,21 @@ function Applications({ clientId }: { clientId?: number }) {
                     {r.enabled ? "Active" : "Deactivated"}
                   </td>
                   <td className="p-3 font-mono">{r.product}</td>
-                  <td className="p-3">
-                    <button
-                      className="flex items-center gap-1 text-primary"
-                      onClick={() => {
-                        setSecret(null);
-                        setEdit(r);
-                        setForm({ ...r });
-                      }}
-                    >
-                      <Pencil size={13} />
-                      Edit
-                    </button>
-                  </td>
+                  {admin && (
+                    <td className="p-3">
+                      <button
+                        className="flex items-center gap-1 text-primary"
+                        onClick={() => {
+                          setSecret(null);
+                          setEdit(r);
+                          setForm({ ...r });
+                        }}
+                      >
+                        <Pencil size={13} />
+                        Edit
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))
             )}
@@ -420,15 +440,28 @@ function Applications({ clientId }: { clientId?: number }) {
         <summary className="cursor-pointer font-medium">
           Connection instructions
         </summary>
-        <p className="mt-3">
-          HTTP: POST <code>{window.location.origin}/api/v1/messages</code> ·
-          Authorization: Bearer API_KEY.API_SECRET · Idempotency-Key required.
-        </p>
-        <pre className="bg-background p-3 mt-2 overflow-auto text-xs">{`{"to":"+639XXXXXXXXX","text":"Authorized message","consent":true}`}</pre>
-        <p className="mt-3">
-          SMPP 3.4 TLS: use API key as system_id, API secret as password;
-          bind_transceiver for receipts. Use only assigned senders.
-        </p>
+        {(admin ||
+          rows.some(
+            (r) => r.accountType === "HTTP" || r.accountType === "BOTH",
+          )) && (
+          <>
+            <p className="mt-3">
+              HTTP: POST <code>{window.location.origin}/api/v1/messages</code> ·
+              Authorization: Bearer API_KEY.API_SECRET · Idempotency-Key
+              required.
+            </p>
+            <pre className="bg-background p-3 mt-2 overflow-auto text-xs">{`{"to":"+639XXXXXXXXX","text":"Authorized message","consent":true}`}</pre>
+          </>
+        )}
+        {(admin ||
+          rows.some(
+            (r) => r.accountType === "SMPP" || r.accountType === "BOTH",
+          )) && (
+          <p className="mt-3">
+            SMPP 3.4 TLS: use API key as system_id, API secret as password;
+            bind_transceiver for receipts. Use only assigned senders.
+          </p>
+        )}
         <p className="text-xs text-muted-foreground mt-2">
           SMS only; Voice is reserved and remains deactivated.
         </p>

@@ -1,4 +1,4 @@
-# Orbit SMS — customer integrations (pilot)
+# SendcitoPH — customer integrations (pilot)
 
 ## Architecture and scope
 
@@ -14,8 +14,8 @@ Customer HTTP / TLS SMPP -> authenticate and admit -> persisted Orbit job + stab
 ## Operator setup (do not run on production without staging and backup)
 
 1. Back up the PostgreSQL database, then apply `lib/db/studio-migration.sql` if it hasn't already been applied and `lib/db/a2p-migration.sql`. Do not use schema push-force in production.
-2. Create the client's workspace and configure an approved sender and enabled upstream route. Enable `Send SMS` and `API Credentials` in Admin -> Clients. Use a stable `ORBIT_A2P_SECRET` (random, secret, separate from production source control). Keep `ORBIT_A2P_ENABLED=false` until intentional activation. Never use demo passwords in production.
-3. Client detail -> Customer connections: select the client's workspace, exact source IPs, admission limit, and whether integration is enabled. Create credentials and copy them once. Rotation invalidates both previous secrets. Give the credentials to the client securely. Disabling integration denies future sends and lookups, including established SMPP connections; queued sends are rechecked before dispatch. An already-in-flight provider request cannot be revoked.
+2. Create the client's workspace and configure an approved sender and enabled upstream route in Admin -> Provider routes. The supplier protocol can differ from the assigned customer API. The upstream gateway credentials, cost and selection stay private to the operator. Dedicated routes take precedence over the legacy account-level Laaffic fallback. Enable `Send SMS` and `API Credentials` in Admin -> Clients. Use a stable `ORBIT_A2P_SECRET` (random, secret, separate from production source control). Keep `ORBIT_A2P_ENABLED=false` until intentional activation. Never use demo passwords in production.
+3. Admin -> Client API Provisioning (or client detail): choose HTTP or SMPP, the client, exact source IPs, admission limit, and whether integration is enabled. The operator creates credentials and copies the secret once; a client can only view assigned connection metadata. Rotation invalidates both previous secrets. Give the credentials to the client securely. Disabling integration denies future sends and lookups, including established SMPP connections; queued sends are rechecked before dispatch. An already-in-flight provider request cannot be revoked.
 4. HTTP uses the TLS reverse proxy at the site's host. Do not expose the Express API directly. The existing Express setup trusts one proxy, so Nginx must overwrite forwarded client-IP headers and no untrusted hops may be allowed to reach the API. Verify correct client IPs before allowing traffic. Set `ORBIT_SMPP_PORT`, `ORBIT_SMPP_HOST`, `ORBIT_SMPP_TLS_KEY` and `ORBIT_SMPP_TLS_CERT` only when ready to accept TLS SMPP. The default listener host is loopback; configure the interface and firewall explicitly. Require static client source IPs and network-level allowlisting. Certificates must be valid for the hostname provided to clients.
 5. Use `ORBIT_SANDBOX_ONLY=true` in an isolated staging environment with no production credentials. Test the real protocol clients and DLRs against simulated or approved test recipients before switching to live. Sandbox simulated states are never delivered/billed. No changes to production billing rules are made by the migration.
 
@@ -23,7 +23,7 @@ Customer HTTP / TLS SMPP -> authenticate and admit -> persisted Orbit job + stab
 
 `POST /api/v1/messages`
 
-Authorization: `Bearer <httpToken>` (issued by the operator), `Idempotency-Key: <unique-reference>` (1–128 allowed characters: letters, digits, underscore, dot, colon, hyphen), `Content-Type: application/json`
+Authorization: `Bearer <API_KEY.API_SECRET>` (issued by the operator), `Idempotency-Key: <unique-reference>` (1–128 allowed characters: letters, digits, underscore, dot, colon, hyphen), `Content-Type: application/json`
 
 ```json
 {"to":"+639XXXXXXXXX","text":"Your authorized message","consent":true}

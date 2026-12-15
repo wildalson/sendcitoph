@@ -1,4 +1,4 @@
-# OrbitSMS
+# SendcitoPH
 
 A full-stack SMS Gateway management platform for the Philippines (Chinese SMS aggregator style) with SMPP/HTTP channel management, SMS task sending, delivery records, billing, a professional dark-themed dashboard UI, and a full Super Admin panel for client management.
 

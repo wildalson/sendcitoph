@@ -14,7 +14,7 @@ import {
   User,
   Menu,
   X,
-  Orbit,
+  Send as BrandMark,
   ShieldCheck,
   Layers,
   Settings,
@@ -43,10 +43,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: "smsRecords", href: "/records", icon: MessageSquare },
     { key: "statistics", href: "/stats", icon: BarChart3 },
     { key: "finance", href: "/billing", icon: DollarSign },
-  ].filter(
-    (item) =>
-      item.key === "integration" ? !!user && can(user,"accessApiCredentials") : !["smsRecords", "statistics"].includes(item.key) ||
-      (!!user && can(user, "viewDeliveryReports")),
+  ].filter((item) =>
+    item.key === "integration"
+      ? !!user && can(user, "accessApiCredentials")
+      : !["smsRecords", "statistics"].includes(item.key) ||
+        (!!user && can(user, "viewDeliveryReports")),
   );
 
   function toggleLang() {
@@ -58,9 +59,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       {/* Top Nav */}
       <header className="h-12 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-4 shrink-0 z-50">
         <div className="flex items-center gap-2 text-primary font-bold text-lg tracking-tight">
-          <Orbit className="w-5 h-5" />
+          <BrandMark className="w-5 h-5" />
           <span>
-            OrbitSMS{" "}
+            SendcitoPH{" "}
             <small className="text-muted-foreground text-xs font-medium">
               {lang === "en" ? "Client Portal" : "客户门户"}
             </small>

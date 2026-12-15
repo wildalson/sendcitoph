@@ -1,4 +1,4 @@
-# Orbit SMS deployment and verification
+# SendcitoPH deployment and verification
 
 This branch is a review candidate, not an automatic production deployment. Back up the database and test migrations and integrations in a separate staging environment before changing Vultr. Keep existing upstream provider configuration and secrets.
 
@@ -28,6 +28,14 @@ PORT=5173 BASE_PATH=/ pnpm --filter @workspace/sms-gateway run build
 ## Acceptance checks before rollout
 
 - Register using a real inbox; reject invalid, expired and replayed OTP codes. Verify Google login, linking and existing MFA behavior.
-- Create HTTP and SMPP applications for two separate test clients; verify client isolation, disabling, rotation and IP whitelist enforcement.
+- As an administrator assign HTTP and SMPP applications for two separate test clients; verify client isolation, read-only assigned connections, denied client mutation requests, disabling, rotation and IP whitelist enforcement. Configure each client’s upstream provider route independently; verify supplier credentials are never returned to clients.
 - Verify submit acceptance, final delivery receipt, duplicate request idempotency, and correct per-client PHP ledger and balance. Check CSV against filtered records.
 - Verify direct API access is blocked, HTTPS redirects correctly, TLS certificates renew, and SMPP TLS is accessible only from intended sources.
+
+## Managed reseller configuration
+
+SendcitoPH operates on behalf of customers using your upstream provider contracts. In Admin → Clients → Provider routes, configure the supplier protocol (Laaffic, HTTPS, or SMPP), endpoint, credentials, cost, default sender and priority. For non-Laaffic providers, allow the exact endpoint in ORBIT_GATEWAY_HOSTS. The generic HTTPS adapter currently expects a specific JSON request/response contract; adapt it to each supplier API if needed. Set the customer retail SMS rate separately on the client profile. Keep supplier costs private. When the first dedicated route is configured, the old account-level Laaffic fallback is excluded from new routing, even if the dedicated route is paused. Existing legacy records remain available. Verify staging before making this transition.
+
+Client API provisioning is optional and administrator-only. Clients can send from the portal (when allowed), or use an admin-issued HTTP or TLS SMPP application. The client portal provides assigned connection details only, never upstream secrets. Existing API system IDs, environment variable names and database schema are retained for compatibility.
+
+The initial SendcitoPH wordmark and paper-plane icon are temporary branding until the owner supplies the intended logo reference.

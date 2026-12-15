@@ -15,16 +15,21 @@ import {
   Menu,
   X,
   ShieldCheck,
+  Send,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
-  { label: "API Management", href: "/admin/applications", icon: Radio },
+  {
+    label: "Client API Provisioning",
+    href: "/admin/applications",
+    icon: Radio,
+  },
   { label: "Clients", href: "/admin/clients", icon: Users },
   { label: "SMS Logs", href: "/admin/logs", icon: MessageSquare },
   { label: "Channels", href: "/admin/channels", icon: Radio },
-  { label: "Client gateways", href: "/admin/studio/gateways", icon: Radio },
+  { label: "Provider routes", href: "/admin/studio/gateways", icon: Radio },
   { label: "Sender reviews", href: "/admin/studio/senders", icon: BadgeCheck },
   { label: "Provider billing", href: "/admin/studio/usage", icon: Wallet },
   { label: "Support", href: "/admin/studio/help", icon: LifeBuoy },
@@ -52,9 +57,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         )}
       >
         <div className="h-12 flex items-center gap-2 px-4 border-b border-sidebar-border shrink-0">
-          <ShieldCheck className="w-5 h-5 text-primary" />
+          <Send className="w-5 h-5 text-primary" />
           <span className="text-sm font-bold text-foreground tracking-tight">
-            OrbitSMS Admin
+            SendcitoPH Admin
           </span>
         </div>
 
@@ -129,7 +134,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             )}
           </button>
           <span className="text-sm font-bold text-foreground">
-            OrbitSMS Admin
+            SendcitoPH Admin
           </span>
         </header>
         <main className="flex-1 overflow-auto">{children}</main>

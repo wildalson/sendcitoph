@@ -1,8 +1,19 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "wouter";
-import { useCreateTask, useListProducts, getListTasksQueryKey } from "@workspace/api-client-react";
+import {
+  useCreateTask,
+  useListProducts,
+  getListTasksQueryKey,
+} from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Send, Smartphone, Upload, FileText, AlertCircle, X } from "lucide-react";
+import {
+  Send,
+  Smartphone,
+  Upload,
+  FileText,
+  AlertCircle,
+  X,
+} from "lucide-react";
 import { detectOperator } from "@/lib/ph-operators";
 import { useLang } from "@/hooks/useLang";
 import { useAuth } from "@/hooks/useAuth";
@@ -19,7 +30,19 @@ export default function CreateTaskPage() {
   const createMut = useCreateTask();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [taskName, setTaskName] = useState(() => new Date().toLocaleString("en-US", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).replace(/[,]/g, ""));
+  const [taskName, setTaskName] = useState(() =>
+    new Date()
+      .toLocaleString("en-US", {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      })
+      .replace(/[,]/g, ""),
+  );
   const [productId, setProductId] = useState<number>(0);
   const [senderId, setSenderId] = useState("");
   const [recipientText, setRecipientText] = useState("");
@@ -44,17 +67,20 @@ export default function CreateTaskPage() {
   const smsRate = user?.smsRate ?? 0.25;
   const estimatedCost = recipients.length * smsRate * smsCount;
 
-  const operatorBreakdown = recipients.reduce<Record<string, number>>((acc, num) => {
-    const op = detectOperator(num);
-    const label = op ? op.routeVia : "Unknown";
-    acc[label] = (acc[label] ?? 0) + 1;
-    return acc;
-  }, {});
+  const operatorBreakdown = recipients.reduce<Record<string, number>>(
+    (acc, num) => {
+      const op = detectOperator(num);
+      const label = op ? op.routeVia : "Unknown";
+      acc[label] = (acc[label] ?? 0) + 1;
+      return acc;
+    },
+    {},
+  );
 
   const OPERATOR_COLORS: Record<string, string> = {
-    Globe:   "text-blue-400 bg-blue-500/10 border-blue-500/20",
-    Smart:   "text-green-400 bg-green-500/10 border-green-500/20",
-    DITO:    "text-purple-400 bg-purple-500/10 border-purple-500/20",
+    Globe: "text-blue-400 bg-blue-500/10 border-blue-500/20",
+    Smart: "text-green-400 bg-green-500/10 border-green-500/20",
+    DITO: "text-purple-400 bg-purple-500/10 border-purple-500/20",
     Unknown: "text-muted-foreground bg-muted/30 border-border",
   };
 
@@ -72,18 +98,26 @@ export default function CreateTaskPage() {
         const numbers: string[] = [];
         for (const row of rows) {
           const cell = row[0];
-          if (cell !== undefined && cell !== null && String(cell).trim() !== "") {
+          if (
+            cell !== undefined &&
+            cell !== null &&
+            String(cell).trim() !== ""
+          ) {
             numbers.push(String(cell).trim());
           }
         }
         if (numbers.length > 0) {
-          setRecipientText(prev => {
+          setRecipientText((prev) => {
             const existing = prev.trim();
-            return existing ? `${existing}\n${numbers.join("\n")}` : numbers.join("\n");
+            return existing
+              ? `${existing}\n${numbers.join("\n")}`
+              : numbers.join("\n");
           });
         }
       } catch {
-        setError("Could not parse file. Please use a valid Excel (.xlsx/.xls) or CSV file.");
+        setError(
+          "Could not parse file. Please use a valid Excel (.xlsx/.xls) or CSV file.",
+        );
       }
     };
     reader.readAsBinaryString(file);
@@ -97,9 +131,18 @@ export default function CreateTaskPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!productId) { setError("Select a workspace"); return; }
-    if (recipients.length === 0) { setError("Add at least one recipient"); return; }
-    if (!messageContent.trim()) { setError("Enter a message"); return; }
+    if (!productId) {
+      setError("Select a workspace");
+      return;
+    }
+    if (recipients.length === 0) {
+      setError("Add at least one recipient");
+      return;
+    }
+    if (!messageContent.trim()) {
+      setError("Enter a message");
+      return;
+    }
     setError("");
     try {
       const trimmedSenderId = senderId.trim();
@@ -123,7 +166,9 @@ export default function CreateTaskPage() {
     <div className="p-6 max-w-7xl mx-auto">
       <div className="mb-5">
         <h1 className="text-lg font-bold text-foreground">{t("createTask")}</h1>
-        <p className="text-xs text-muted-foreground mt-0.5">{t("createTaskSub")}</p>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          {t("createTaskSub")}
+        </p>
       </div>
 
       <form onSubmit={handleSubmit}>
@@ -139,7 +184,9 @@ export default function CreateTaskPage() {
             <div className="bg-card border border-card-border rounded-lg p-5">
               <div className="flex items-center gap-2 mb-4">
                 <FileText className="w-4 h-4 text-muted-foreground" />
-                <h2 className="text-sm font-semibold text-foreground">{t("taskDetails")}</h2>
+                <h2 className="text-sm font-semibold text-foreground">
+                  {t("taskDetails")}
+                </h2>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -166,12 +213,16 @@ export default function CreateTaskPage() {
                   >
                     <option value={0}>{t("selectWorkspace")}</option>
                     {products?.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
                     ))}
                   </select>
                 </div>
                 <div className="col-span-2">
-                  <label className="block text-xs font-medium text-muted-foreground mb-1">{t("senderIdOptional")}</label>
+                  <label className="block text-xs font-medium text-muted-foreground mb-1">
+                    {t("senderIdOptional")}
+                  </label>
                   <input
                     type="text"
                     value={senderId}
@@ -180,7 +231,10 @@ export default function CreateTaskPage() {
                     maxLength={11}
                     className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
                   />
-                  <p className="text-xs text-muted-foreground/60 mt-1">Max 11 characters. Displayed as sender name on recipient's phone.</p>
+                  <p className="text-xs text-muted-foreground/60 mt-1">
+                    Max 11 characters. Displayed as sender name on recipient's
+                    phone.
+                  </p>
                 </div>
               </div>
             </div>
@@ -188,14 +242,20 @@ export default function CreateTaskPage() {
             <div className="bg-card border border-card-border rounded-lg p-5">
               <div className="flex items-center gap-2 mb-3">
                 <Send className="w-4 h-4 text-muted-foreground" />
-                <h2 className="text-sm font-semibold text-foreground">{t("smsRecipients")}</h2>
-                <span className="ml-auto text-xs text-muted-foreground">{t("philippinesOnly")}</span>
+                <h2 className="text-sm font-semibold text-foreground">
+                  {t("smsRecipients")}
+                </h2>
+                <span className="ml-auto text-xs text-muted-foreground">
+                  {t("philippinesOnly")}
+                </span>
               </div>
 
               <textarea
                 value={recipientText}
                 onChange={(e) => setRecipientText(e.target.value)}
-                placeholder={"Multiple numbers can be inputted by separating them with a comma:\n63999999999,6399999911,63917123456\n\nOr one per line:\n09171234567\n09281234567"}
+                placeholder={
+                  "Multiple numbers can be inputted by separating them with a comma:\n63999999999,6399999911,63917123456\n\nOr one per line:\n09171234567\n09281234567"
+                }
                 rows={6}
                 className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/50 font-mono resize-y"
               />
@@ -219,13 +279,21 @@ export default function CreateTaskPage() {
                 {uploadedFileName && (
                   <div className="flex items-center gap-1.5 text-xs text-primary">
                     <FileText className="w-3 h-3" />
-                    <span className="truncate max-w-[180px]">{uploadedFileName}</span>
-                    <button type="button" onClick={clearUpload} className="text-muted-foreground hover:text-foreground">
+                    <span className="truncate max-w-[180px]">
+                      {uploadedFileName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={clearUpload}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
                       <X className="w-3 h-3" />
                     </button>
                   </div>
                 )}
-                <p className="text-xs text-muted-foreground/50 ml-auto">{t("readsFirstCol")}</p>
+                <p className="text-xs text-muted-foreground/50 ml-auto">
+                  {t("readsFirstCol")}
+                </p>
               </div>
 
               <div className="mt-2 flex items-center justify-between">
@@ -236,10 +304,15 @@ export default function CreateTaskPage() {
 
               {recipients.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-border/50">
-                  <p className="text-xs font-medium text-muted-foreground mb-2">{t("operatorDetect")}</p>
+                  <p className="text-xs font-medium text-muted-foreground mb-2">
+                    {t("operatorDetect")}
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     {Object.entries(operatorBreakdown).map(([op, count]) => (
-                      <span key={op} className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-xs font-medium ${OPERATOR_COLORS[op] ?? OPERATOR_COLORS.Unknown}`}>
+                      <span
+                        key={op}
+                        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-xs font-medium ${OPERATOR_COLORS[op] ?? OPERATOR_COLORS.Unknown}`}
+                      >
                         <span className="font-semibold">{op}</span>
                         <span className="opacity-70">×{count}</span>
                       </span>
@@ -253,7 +326,9 @@ export default function CreateTaskPage() {
             </div>
 
             <div className="bg-card border border-card-border rounded-lg p-5">
-              <h2 className="text-sm font-semibold text-foreground mb-4">{t("smsContent")}</h2>
+              <h2 className="text-sm font-semibold text-foreground mb-4">
+                {t("smsContent")}
+              </h2>
               <label className="block text-xs font-medium text-muted-foreground mb-1">
                 {t("smsMessage")} <span className="text-destructive">*</span>
               </label>
@@ -265,7 +340,9 @@ export default function CreateTaskPage() {
                 className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/50 resize-y"
               />
               <div className="flex items-center justify-between mt-1.5">
-                <span className={`text-xs ${charCount > MAX_SMS_CHARS ? "text-amber-400" : "text-muted-foreground"}`}>
+                <span
+                  className={`text-xs ${charCount > MAX_SMS_CHARS ? "text-amber-400" : "text-muted-foreground"}`}
+                >
                   {charCount}/{MAX_SMS_CHARS} chars — {smsCount} SMS
                 </span>
               </div>
@@ -285,42 +362,66 @@ export default function CreateTaskPage() {
           <div className="lg:col-span-2 space-y-4">
             <div className="bg-card border border-card-border rounded-lg p-4">
               <div className="flex items-center justify-between mb-3">
-                <h3 className="text-xs font-semibold text-foreground">{t("summary")}</h3>
-                <span className="text-xs px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">PH Only</span>
+                <h3 className="text-xs font-semibold text-foreground">
+                  {t("summary")}
+                </h3>
+                <span className="text-xs px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
+                  PH Only
+                </span>
               </div>
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">{t("messageType")}</span>
+                  <span className="text-muted-foreground">
+                    {t("messageType")}
+                  </span>
                   <span className="text-foreground">{t("fixedContent")}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">{t("recipients")}</span>
-                  <span className="text-foreground font-mono">{recipients.length}</span>
+                  <span className="text-muted-foreground">
+                    {t("recipients")}
+                  </span>
+                  <span className="text-foreground font-mono">
+                    {recipients.length}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">{t("sendTime")}</span>
                   <span className="text-foreground">{t("immediate")}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">{t("workspace")}</span>
-                  <span className="text-foreground">{selectedProduct?.name ?? "—"}</span>
+                  <span className="text-muted-foreground">
+                    {t("workspace")}
+                  </span>
+                  <span className="text-foreground">
+                    {selectedProduct?.name ?? "—"}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-foreground font-medium">{t("costPhp")}</span>
-                  <span className="text-foreground font-mono font-semibold">₱{estimatedCost.toFixed(2)}</span>
+                  <span className="text-foreground font-medium">
+                    {t("costPhp")}
+                  </span>
+                  <span className="text-foreground font-mono font-semibold">
+                    ₱{estimatedCost.toFixed(2)}
+                  </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Rate/SMS</span>
-                  <span className="text-foreground font-mono">₱{smsRate.toFixed(2)}</span>
+                  <span className="text-foreground font-mono">
+                    ₱{smsRate.toFixed(2)}
+                  </span>
                 </div>
               </div>
               {recipients.length > 0 && (
                 <div className="mt-3 pt-3 border-t border-border/50 space-y-1">
-                  <p className="text-xs text-muted-foreground font-medium mb-1.5">{t("routeBreakdown")}</p>
+                  <p className="text-xs text-muted-foreground font-medium mb-1.5">
+                    {t("routeBreakdown")}
+                  </p>
                   {Object.entries(operatorBreakdown).map(([op, count]) => (
                     <div key={op} className="flex justify-between text-xs">
                       <span className="text-muted-foreground">{op}</span>
-                      <span className="font-mono text-foreground">{count} nums</span>
+                      <span className="font-mono text-foreground">
+                        {count} nums
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -332,7 +433,11 @@ export default function CreateTaskPage() {
               <div className="w-72 bg-[#1a1a2e] rounded-3xl border-4 border-[#252545] shadow-xl overflow-hidden">
                 <div className="bg-[#252545] px-4 py-2 flex items-center justify-between">
                   <span className="text-xs text-gray-400">
-                    {new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false })}
+                    {new Date().toLocaleTimeString("en-US", {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })}
                   </span>
                   <div className="flex gap-1">
                     <div className="w-3 h-1.5 bg-gray-500 rounded-sm" />
@@ -345,7 +450,9 @@ export default function CreateTaskPage() {
                     <Smartphone className="w-4 h-4 text-gray-400" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-white">{senderId || "OrbitSMS"}</p>
+                    <p className="text-sm font-medium text-white">
+                      {senderId || "SendcitoPH"}
+                    </p>
                     <p className="text-xs text-gray-500">SMS</p>
                   </div>
                 </div>
@@ -353,16 +460,25 @@ export default function CreateTaskPage() {
                   <div className="flex justify-end">
                     <div className="bg-primary rounded-2xl rounded-tr-sm px-4 py-3 max-w-[85%]">
                       <p className="text-sm text-primary-foreground break-words whitespace-pre-wrap leading-relaxed">
-                        {messageContent || "Your message preview will appear here..."}
+                        {messageContent ||
+                          "Your message preview will appear here..."}
                       </p>
                       <p className="text-xs text-primary-foreground/60 mt-1.5 text-right">
-                        {new Date().toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}
+                        {new Date().toLocaleString("en-US", {
+                          month: "short",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })}
                       </p>
                     </div>
                   </div>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground mt-2">{t("messagePreview")}</p>
+              <p className="text-xs text-muted-foreground mt-2">
+                {t("messagePreview")}
+              </p>
             </div>
           </div>
         </div>
