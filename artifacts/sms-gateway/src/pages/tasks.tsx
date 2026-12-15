@@ -11,6 +11,7 @@ import { getListTasksQueryKey } from "@workspace/api-client-react";
 import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang } from "@/hooks/useLang";
+import { displaySendTime } from "@/lib/schedule";
 
 const STATUS_STYLES: Record<string, string> = {
   pending: "bg-amber-500/10 text-amber-700 border-amber-500/20",
@@ -209,6 +210,11 @@ export default function TasksPage() {
                     </td>
                     <td className="px-4 py-3 font-medium text-foreground max-w-[200px] truncate">
                       {task.name}
+                      {task.status === "pending" && task.scheduledAt && (
+                        <Link href="/studio/campaigns" className="block whitespace-normal text-xs font-medium text-primary">
+                          {displaySendTime(new Date(task.scheduledAt))}
+                        </Link>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">

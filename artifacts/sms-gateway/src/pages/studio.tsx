@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Upload,
   Send,
+  CalendarClock,
   CheckCircle2,
   Users,
   Layers,
@@ -24,6 +25,12 @@ import { sections, path, visibleToClient } from "@/components/StudioNav";
 import { api, useText } from "./login";
 import PasswordForm from "@/components/PasswordForm";
 import { recipientRows, sampleNumberCsv } from "@/lib/recipients";
+import {
+  displaySendTime,
+  futureSendTime,
+  manilaFields,
+  type SendTime,
+} from "@/lib/schedule";
 import { amountText, formatPhp as money } from "@/lib/amount";
 import {
   SMS_CHARACTER_LIMIT,
@@ -106,8 +113,6 @@ type Props = Data & {
   notice: (s: string) => void;
   edit: (node: ReactNode) => void;
 };
-// datetime-local has no offset. Always interpret a scheduled send as Manila time.
-const scheduleTime = (value: string) => new Date(value + "+08:00");
 const date = (value: string, zone: string) =>
   new Date(value).toLocaleString("en-PH", {
     timeZone: zone,
@@ -624,6 +629,102 @@ export default function Studio() {
   );
 }
 
+function useSchedule(active: boolean, initial?: SendTime) {
+  const [value, setValue] = useState<SendTime>(
+    () =>
+      initial ?? {
+        date: manilaFields(new Date(Date.now() + 60000)).date,
+        time: "",
+      },
+  );
+  // Recheck the selection at the next minute boundary even in an idle tab.
+  const [, setMinute] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    let timer: number;
+    function tick() {
+      setMinute(Date.now());
+      timer = window.setTimeout(tick, 60000 - (Date.now() % 60000));
+    }
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [active]);
+  const due = active ? futureSendTime(value) : null;
+  return { value, setValue, due };
+}
+
+function ScheduleFields({
+  value,
+  setValue,
+  due,
+}: ReturnType<typeof useSchedule>) {
+  const t = useText();
+  const minimum = manilaFields(new Date(Date.now() + 60000));
+  const invalid = Boolean(value.date && value.time && !due);
+  return (
+    <>
+      <div className="pair">
+        <label>
+          {t("Send date|发送日期")}
+          <input
+            type="date"
+            required
+            min={minimum.date}
+            max="9999-12-31"
+            value={value.date}
+            onChange={(e) => setValue({ ...value, date: e.target.value })}
+          />
+        </label>
+        <label>
+          {t("Send time|发送时间")}
+          <input
+            type="time"
+            required
+            min={value.date === minimum.date ? minimum.time : undefined}
+            value={value.time}
+            onChange={(e) => setValue({ ...value, time: e.target.value })}
+          />
+        </label>
+      </div>
+      {invalid && (
+        <small role="alert" className="!mt-0">
+          {t(
+            "Choose a future date and time in the Philippines.|请选择未来的菲律宾日期和时间。",
+          )}
+        </small>
+      )}
+    </>
+  );
+}
+
+function Reschedule({
+  due,
+  save,
+}: {
+  due: string;
+  save: (due: string) => void;
+}) {
+  const t = useText();
+  const schedule = useSchedule(true, manilaFields(new Date(due)));
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const next = futureSendTime(schedule.value);
+        if (next) save(next.toISOString());
+      }}
+    >
+      <h2>{t("Reschedule message|更改发送时间")}</h2>
+      <small>{t("Philippine time (UTC+8)|菲律宾时间 (UTC+8)")}</small>
+      <ScheduleFields {...schedule} />
+      <button className="solid" disabled={!schedule.due}>
+        {t("Save schedule|保存计划")}
+      </button>
+    </form>
+  );
+}
+
 function Compose(p: Props) {
   const { state, t } = p;
   const { user: account } = useAuth();
@@ -632,9 +733,10 @@ function Compose(p: Props) {
   const canLoadNumbers = bulkAllowed || p.uploadAllowed;
   const [, go] = useLocation();
   const params = new URLSearchParams(window.location.search);
-  const [c, set] = useState(
+  const draft = state.drafts.find((d) => d.id === params.get("draft"));
+  const [c, set] = useState<Campaign>(
     () =>
-      state.drafts.find((d) => d.id === params.get("draft")) ?? {
+      draft ?? {
         ...blank(p.products[0]?.id),
         body:
           state.templates.find((r) => r.name === params.get("template"))
@@ -644,8 +746,8 @@ function Compose(p: Props) {
   const update = (patch: Partial<Campaign>) =>
     set((prev) => ({ ...prev, ...patch }));
   const [bulk, setBulk] = useState(bulkAllowed && c.lists.length ? 1 : 0);
-  const [timing, setTiming] = useState(0);
-  const [due, setDue] = useState("");
+  const [later, setLater] = useState(!!draft?.schedule);
+  const schedule = useSchedule(later, draft?.schedule);
   const current = managedCampaign(
     {
       ...c,
@@ -655,9 +757,7 @@ function Compose(p: Props) {
     p.gateways,
     p.sandboxOnly,
   );
-  const scheduled = scheduleTime(due);
-  const sendAt =
-    timing && Number.isFinite(scheduled.getTime()) ? scheduled : new Date();
+  const sendAt = schedule.due ?? new Date();
   const result = plan(
     current,
     { ...state, senders: p.assignedSenders },
@@ -703,10 +803,27 @@ function Compose(p: Props) {
     0,
   );
   async function queue() {
+    const due = later ? futureSendTime(schedule.value) : null;
+    if (later && !due) return;
+    const question = due
+      ? t(
+          current.gateway === "test"
+            ? "Schedule this simulation?|确认安排模拟发送？"
+            : "Schedule this message?|确认定时发送此短信？",
+        ) +
+        "\n" +
+        displaySendTime(due)
+      : t(
+          current.gateway === "test"
+            ? "Simulate this message now?|立即模拟发送？"
+            : "Send this message now?|立即发送此短信？",
+        );
     if (
       !confirm(
-        t("Queue this campaign?|确认加入发送队列？") +
-          " " +
+        question +
+          "\n" +
+          t("Recipients|收件人数") +
+          " · " +
           messages.length +
           " · " +
           money(cost),
@@ -716,10 +833,10 @@ function Compose(p: Props) {
     if (
       await p.act("Queue", {
         data: current,
-        due: timing ? scheduled.toISOString() : null,
+        due: due?.toISOString() ?? null,
       })
     )
-      go(path("campaigns"));
+      go(path("campaigns") + (due ? "?status=scheduled" : ""));
   }
   return (
     <>
@@ -779,6 +896,29 @@ function Compose(p: Props) {
               {t("Set by your administrator|由管理员设置")}
             </small>
           </div>
+          <fieldset className="sendTiming">
+            <div className="line">
+              <strong>{t("When to send|发送安排")}</strong>
+              <small>{t("Philippine time (UTC+8)|菲律宾时间 (UTC+8)")}</small>
+            </div>
+            <div className="sendOptions">
+              <button
+                type="button"
+                aria-pressed={!later}
+                onClick={() => setLater(false)}
+              >
+                <Send size={16} /> {t("Send now|立即发送")}
+              </button>
+              <button
+                type="button"
+                aria-pressed={later}
+                onClick={() => setLater(true)}
+              >
+                <CalendarClock size={16} /> {t("Schedule message|定时发送")}
+              </button>
+            </div>
+            {later && <ScheduleFields {...schedule} />}
+          </fieldset>
           {!!bulk && (
             <div className="row">
               {state.lists.map((l) => (
@@ -943,20 +1083,20 @@ function Compose(p: Props) {
             {t("Estimated hold · PHP per segment|预计冻结金额 · 按短信段计费")}
             <b>{result.error ? "—" : money(cost)}</b>
           </div>
-          <Tabs
-            items={["Now|立即", "Schedule|定时"]}
-            value={timing}
-            onChange={setTiming}
-          />
-          {!!timing && (
-            <label>
-              {t("Philippine time (UTC+8)|菲律宾时间 (UTC+8)")}
-              <input
-                type="datetime-local"
-                value={due}
-                onChange={(e) => setDue(e.target.value)}
-              />
-            </label>
+          {later && (
+            <div
+              className="row rounded-lg bg-violet-50 px-3 py-2.5 text-violet-800"
+              aria-live="polite"
+            >
+              <CalendarClock size={16} />
+              {schedule.due ? (
+                <time dateTime={schedule.due.toISOString()}>
+                  {displaySendTime(schedule.due)}
+                </time>
+              ) : (
+                t("Choose a future date and time.|请选择未来的日期和时间。")
+              )}
+            </div>
           )}
           {result.error && <small>{result.error}</small>}
           <button
@@ -965,17 +1105,19 @@ function Compose(p: Props) {
               !!result.error ||
               (!bulkAllowed && messages.length > 1) ||
               !c.product ||
-              (!!timing && !(scheduled.getTime() > Date.now()))
+              (later && !schedule.due)
             }
             onClick={queue}
           >
-            <Send size={16} />
+            {later ? <CalendarClock size={16} /> : <Send size={16} />}
             {t(
-              current.gateway === "test"
-                ? "Simulate campaign|模拟活动"
-                : timing
-                  ? "Schedule|定时发送"
-                  : "Send now|立即发送",
+              later
+                ? current.gateway === "test"
+                  ? "Schedule simulation|定时模拟发送"
+                  : "Schedule SMS|确认定时发送"
+                : current.gateway === "test"
+                  ? "Simulate campaign|模拟活动"
+                  : "Send SMS now|立即发送短信",
             )}
           </button>
           <button
@@ -984,7 +1126,10 @@ function Compose(p: Props) {
               if (
                 await p.save({
                   drafts: [
-                    current,
+                    {
+                      ...current,
+                      schedule: later ? schedule.value : undefined,
+                    },
                     ...state.drafts.filter((d) => d.id !== c.id),
                   ],
                 })
@@ -1025,7 +1170,12 @@ function Lists({
 function Campaigns(p: Props) {
   const { t, state } = p,
     automation = p.page === "flows";
-  const [tab, set] = useState(0);
+  const [tab, set] = useState(() =>
+    !automation &&
+    new URLSearchParams(window.location.search).get("status") === "scheduled"
+      ? 2
+      : 0,
+  );
   const states = [
     "All|全部",
     "Draft|草稿",
@@ -1167,7 +1317,7 @@ function Campaigns(p: Props) {
         <Table
           headers={[
             "Campaign|活动",
-            "Time|时间",
+            "Send time (PHT)|发送时间 (PHT)",
             "Status|状态",
             "Audience|人数",
             "Delivered / failed|送达 / 失败",
@@ -1190,7 +1340,7 @@ function Campaigns(p: Props) {
                 {task.name}
                 {job?.data.c.gateway === "test" && " · Sandbox"}
               </Link>,
-              date(job?.due ?? task.createdAt, state.timezone),
+              date(job?.due ?? task.createdAt, "Asia/Manila"),
               <>
                 <Badge value={job?.status ?? task.status} />
                 {job?.error}
@@ -1212,21 +1362,12 @@ function Campaigns(p: Props) {
                   <button
                     onClick={() =>
                       p.edit(
-                        <Editor
-                          title="Reschedule campaign|更改发送时间"
-                          submit={(v) =>
-                            p.act("Reschedule", {
-                              id: job.id,
-                              due: scheduleTime(v.due).toISOString(),
-                            })
+                        <Reschedule
+                          due={job.due}
+                          save={(due) =>
+                            p.act("Reschedule", { id: job.id, due })
                           }
-                        >
-                          <Field
-                            label="Philippine time (UTC+8)|菲律宾时间 (UTC+8)"
-                            id="due"
-                            type="datetime-local"
-                          />
-                        </Editor>,
+                        />,
                       )
                     }
                   >

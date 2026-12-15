@@ -15,6 +15,11 @@ const { recipientRows, sampleNumberCsv } = await vi.importActual<{
 const { formatPhp } = await vi.importActual<{
   formatPhp(value: string | number | null): string;
 }>("../../../sms-gateway/src/lib/amount");
+type SendTime = { date: string; time: string };
+const { futureSendTime, manilaFields } = await vi.importActual<{
+  futureSendTime(value: SendTime, now: number): Date | null;
+  manilaFields(instant: Date): SendTime;
+}>("../../../sms-gateway/src/lib/schedule");
 
 const input: Campaign = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -42,6 +47,39 @@ const sandbox: Gateway = {
 const state = stateSchema.parse({});
 
 describe("Client compose", () => {
+  it("uses Philippine dates for both scheduling and rescheduling across midnight", () => {
+    const now = Date.parse("2031-12-31T15:59:30Z");
+    const midnight = { date: "2032-01-01", time: "00:00" };
+    const due = futureSendTime(midnight, now);
+    expect(due?.toISOString()).toBe("2031-12-31T16:00:00.000Z");
+    expect(manilaFields(due!)).toEqual(midnight);
+    expect(futureSendTime(midnight, due!.getTime())).toBeNull();
+  });
+  it("rejects past, incomplete and impossible send times", () => {
+    const now = Date.parse("2032-02-02T03:30:30Z");
+    for (const value of [
+      { date: "2032-02-02", time: "11:30" },
+      { date: "2032-02-02", time: "" },
+      { date: "", time: "15:30" },
+      { date: "2032-02-30", time: "11:30" },
+      { date: "2032-02-03", time: "24:00" },
+    ]) {
+      expect(futureSendTime(value, now)).toBeNull();
+    }
+  });
+  it("keeps draft scheduling choices without changing existing immediate drafts", () => {
+    const schedule = { date: "2032-12-16", time: "16:30" };
+    const { drafts } = stateSchema.parse({
+      drafts: [
+        input,
+        { ...input, schedule },
+        { ...input, schedule: { ...schedule, time: "" } },
+      ],
+    });
+    expect(drafts[0]).toEqual(input);
+    expect(drafts[1].schedule).toEqual(schedule);
+    expect(drafts[2].schedule?.time).toBe("");
+  });
   it("normalizes comma-separated PH numbers and removes equivalent duplicates", () => {
     const result = plan(input, state, [sandbox]);
     expect(result.error).toBe("");

@@ -1,6 +1,7 @@
 import { useParams, Link } from "wouter";
 import { useGetTask, useListRecords } from "@workspace/api-client-react";
 import { ArrowLeft, CheckCircle, XCircle, Send, TrendingUp } from "lucide-react";
+import { displaySendTime } from "@/lib/schedule";
 
 const RESULT_STYLES: Record<string, string> = {
   delivered: "bg-green-500/10 text-green-700 border-green-500/20",
@@ -60,6 +61,11 @@ export default function TaskDetailPage() {
         <div>
           <h1 className="text-base font-bold text-foreground">{task.name}</h1>
           <p className="text-xs text-muted-foreground">Task #{task.id} · {task.productName} · {new Date(task.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</p>
+          {task.status === "pending" && task.scheduledAt && (
+            <Link href="/studio/campaigns" className="mt-1 block text-xs font-medium text-primary">
+              {displaySendTime(new Date(task.scheduledAt))} · Manage schedule →
+            </Link>
+          )}
         </div>
         <span className={`ml-auto px-2 py-0.5 rounded border text-xs capitalize ${
           task.status === "completed" ? "bg-green-500/10 text-green-700 border-green-500/20" :

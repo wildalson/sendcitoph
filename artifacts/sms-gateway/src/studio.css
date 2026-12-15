@@ -302,6 +302,29 @@ summary {
   position: sticky;
   top: 16px;
 }
+.studio .sendTiming {
+  display: grid;
+  gap: 10px;
+}
+.studio .sendOptions {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 8px;
+}
+.studio .sendOptions button {
+  background: white;
+  padding-inline: 6px;
+}
+.studio .sendOptions button:hover,
+.studio .sendOptions [aria-pressed="true"] {
+  background: #f5f3ff;
+  color: #5b21b6;
+  border-color: #a78bfa;
+}
+.studio .sendOptions [aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  border-color: var(--accent);
+}
 .studio article,
 .studio .tableWrap {
   background: var(--panel);

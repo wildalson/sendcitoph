@@ -103,7 +103,19 @@ export const stateSchema = z.object({
       }),
     )
     .default([]),
-  drafts: z.array(campaign).default([]),
+  // A draft can remember an unfinished choice without creating a queue job.
+  drafts: z
+    .array(
+      campaign.extend({
+        schedule: z
+          .object({
+            date: z.union([z.iso.date(), z.literal("")]),
+            time: z.union([z.iso.time({ precision: -1 }), z.literal("")]),
+          })
+          .optional(),
+      }),
+    )
+    .default([]),
   senders: z
     .array(
       z.object({
