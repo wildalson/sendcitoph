@@ -299,8 +299,8 @@ export default function AdminClientDetail() {
           <h2 className="text-sm font-semibold">Upstream provider routes</h2>
         </div>
         <p className="text-xs text-muted-foreground">
-          Connect via SMPP, HTTPS or HTTP. Enter backup hosts after the primary
-          host, separated by commas. The aggregator sets the default sender.
+          Choose HTTP API or SMPP. For HTTP API, paste the provider’s URL.
+          Separate backup hosts with commas. The aggregator sets the default sender.
           Set the client rate in Account Details.
         </p>
         <Link

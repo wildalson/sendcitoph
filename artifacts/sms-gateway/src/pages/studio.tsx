@@ -20,6 +20,11 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { detectOperator } from "@/lib/ph-operators";
+import {
+  gatewayAddress,
+  gatewayHostInput,
+  type GatewayKind,
+} from "@/lib/gateway-address";
 import { can } from "@workspace/api-zod/permissions";
 import { sections, path, visibleToClient } from "@/components/StudioNav";
 import { api, useText } from "./login";
@@ -2047,27 +2052,31 @@ function liveOptions(p: Props): [string, string][] {
 }
 function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
   const { t } = p;
-  const [protocol, setProtocol] = useState(
-    gateway?.protocol === "HTTP" || gateway?.protocol === "HTTPS"
-      ? gateway.protocol
-      : "SMPP",
-  );
+  const initialKind = gateway?.protocol === "SMPP" ? "SMPP" : "HTTP API";
+  const [kind, setKind] = useState<GatewayKind>(initialKind);
+  const [addresses, setAddresses] = useState(() => gatewayHostInput(gateway));
   const [tls, setTls] = useState(
     gateway?.protocol === "SMPP" ? !!gateway.smppTls : true,
   );
-  const smpp = protocol === "SMPP";
-  const existing = gateway?.protocol === protocol ? gateway : undefined;
+  const smpp = kind === "SMPP";
+  const existing = kind === initialKind ? gateway : undefined;
+  const { protocol, host, mixed } = gatewayAddress(kind, addresses, existing);
   return (
     <Editor
       title={gateway ? "Edit gateway|编辑网关" : "Add gateway|添加网关"}
       submit={(values) => {
-        const host = values.host
-          .split(",")
-          .map((s) => s.trim())
-          .join(",");
+        if (mixed) {
+          p.notice(
+            t(
+              "Use the same URL scheme for all hosts, or enter backup hosts without a scheme.|所有网址须使用相同协议，备用主机可省略协议。",
+            ),
+          );
+          return;
+        }
         const port = smpp ? Number(values.port) : undefined;
         const changed =
           !existing ||
+          existing.protocol !== protocol ||
           existing.host !== host ||
           (smpp && (existing.port !== port || !!existing.smppTls !== tls));
         if (
@@ -2105,22 +2114,45 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
       <div className="line">
         <div
           className="sendOptions"
-          style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}
+          style={{ gridTemplateColumns: "repeat(2, minmax(0,1fr))" }}
           role="group"
           aria-label={t("Protocol|协议")}
         >
-          {(["SMPP", "HTTPS", "HTTP"] as const).map((option) => (
+          {(["HTTP API", "SMPP"] as const).map((option) => (
             <button
               key={option}
               type="button"
-              className="min-w-18"
-              aria-pressed={protocol === option}
-              onClick={() => setProtocol(option)}
+              className="min-w-24"
+              aria-pressed={kind === option}
+              onClick={() => {
+                if (kind === option) return;
+                setKind(option);
+                setAddresses(
+                  option === initialKind ? gatewayHostInput(gateway) : "",
+                );
+              }}
             >
               {option}
             </button>
           ))}
         </div>
+        {!smpp && (
+          <small
+            className="inline-flex items-center gap-1.5"
+            aria-live="polite"
+          >
+            {mixed ? (
+              t("Mixed protocols|协议不一致")
+            ) : protocol === "HTTPS" ? (
+              <>
+                <ShieldCheck size={15} />
+                HTTPS
+              </>
+            ) : (
+              t("HTTP · Unencrypted|HTTP · 未加密")
+            )}
+          </small>
+        )}
         {smpp && (
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
@@ -2132,7 +2164,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           </label>
         )}
       </div>
-      <div className="stack" key={protocol}>
+      <div className="stack" key={kind}>
         {(protocol === "HTTP" || (smpp && !tls)) && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
             {t(
@@ -2150,7 +2182,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
               {t(
                 smpp
                   ? "Hosts or IP addresses|主机名或 IP 地址"
-                  : "Hosts, IP addresses or URLs|主机名、IP 地址或网址",
+                  : "API URL or host|API 网址或主机名",
               )}
               <input
                 name="host"
@@ -2159,11 +2191,12 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
                 spellCheck={false}
                 required
                 maxLength={500}
-                defaultValue={existing?.host.split(",").join(", ")}
+                value={addresses}
+                onChange={(event) => setAddresses(event.target.value)}
                 placeholder={
                   smpp
                     ? "192.0.2.10, 192.0.2.11"
-                    : "api.example.com/send, api2.example.com"
+                    : "https://api.example.com/send"
                 }
                 aria-describedby="gateway-host-hint"
               />
@@ -2186,7 +2219,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             {t(
               smpp
                 ? "Primary first, then comma-separated backups. All use the same port.|主机在前，备用主机用逗号分隔。所有主机使用同一端口。"
-                : "Primary first, then comma-separated backups. Bare hosts reuse its port and path.|主机在前，备用主机用逗号分隔。仅填写主机名或 IP 时沿用主机端口和路径。",
+                : "The first URL sets the protocol. HTTPS is the default. Separate backup hosts with commas.|首个网址决定协议，默认使用 HTTPS。备用主机用逗号分隔。",
             )}
           </small>
         </div>
@@ -2393,7 +2426,7 @@ function Connections(p: Props) {
                 ? t("SMPP over TLS|SMPP（TLS）")
                 : t("SMPP plaintext|SMPP（明文）")
               : g.protocol === "HTTPS" || g.protocol === "HTTP"
-                ? g.protocol
+                ? "HTTP API · " + g.protocol
                 : t("Legacy|旧版"),
           <Badge
             value={

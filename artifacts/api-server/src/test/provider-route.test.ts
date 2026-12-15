@@ -2,6 +2,16 @@ import { plan, stateSchema } from "@workspace/api-zod/studio";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GatewayError, providerRoute, verifyHost } from "../lib/provider-route";
 
+type SavedAddress = { protocol: "HTTP" | "HTTPS" | "SMPP"; host: string };
+const { gatewayAddress, gatewayHostInput } = await vi.importActual<{
+  gatewayAddress(
+    kind: "HTTP API" | "SMPP",
+    value: string,
+    saved?: SavedAddress,
+  ): SavedAddress & { mixed: boolean };
+  gatewayHostInput(saved?: SavedAddress): string;
+}>("../../../sms-gateway/src/lib/gateway-address");
+
 const input = {
   id: "00000000-0000-4000-8000-000000000001",
   protocol: "SMPP",
@@ -11,6 +21,50 @@ const input = {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+describe("gateway editor", () => {
+  it.each([
+    ["https://api.example.test/send, backup.test", "HTTPS", 443],
+    ["192.0.2.10/messages,192.0.2.11", "HTTPS", 443],
+    ["HTTP://api.example.test/send, backup.test", "HTTP", 80],
+    ["http://192.0.2.10:8080/messages,192.0.2.11", "HTTP", 8080],
+  ])("derives the transport and port from %s", (value, protocol, port) => {
+    const address = gatewayAddress("HTTP API", value);
+    expect(address.mixed).toBe(false);
+    expect(providerRoute({ ...input, ...address }, [], true)).toMatchObject({
+      protocol,
+      port,
+    });
+  });
+
+  it("rejects backup URLs with a different transport", () => {
+    const value = "api.example.test/send, http://backup.test/send";
+    expect(gatewayAddress("HTTP API", value).mixed).toBe(true);
+  });
+
+  it("preserves a legacy HTTP host and switches to HTTPS only after a change", () => {
+    const saved = {
+      protocol: "HTTP" as const,
+      host: "primary.test/send,backup.test",
+    };
+    const displayed = gatewayHostInput(saved);
+    expect(displayed).toBe("http://primary.test/send, backup.test");
+    expect(gatewayAddress("HTTP API", displayed, saved)).toMatchObject(saved);
+    expect(gatewayAddress("HTTP API", saved.host, saved).protocol).toBe(
+      "HTTPS",
+    );
+  });
+
+  it("keeps SMPP addresses separate from HTTP detection", () => {
+    const saved = {
+      protocol: "SMPP" as const,
+      host: "smpp.example.test,192.0.2.11",
+    };
+    expect(
+      gatewayAddress("SMPP", gatewayHostInput(saved), saved),
+    ).toMatchObject(saved);
+  });
 });
 
 describe("aggregator routes", () => {
