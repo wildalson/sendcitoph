@@ -2389,7 +2389,7 @@ function Reports(p: Props) {
           ]),
         ),
       ),
-      "orbit-report." + ext,
+      "sendcitoph-report." + ext,
     );
   }
   return (
@@ -2648,7 +2648,7 @@ function Backups(p: Props) {
                 onClick={async () => {
                   const file = await p.act("Download", { id: f.id });
                   if (file)
-                    download("orbit-" + f.id + ".json", JSON.stringify(file));
+                    download("sendcitoph-backup-" + f.id + ".json", JSON.stringify(file));
                 }}
               >
                 {t("Download|下载")}

@@ -1,4 +1,4 @@
-# Replace sms.example.com and /opt/orbitsms with the real deployment values.
+# Replace sms.example.com and /opt/sendcitoph with the real deployment values.
 server {
     listen 80;
     server_name sms.example.com;
@@ -14,7 +14,7 @@ server {
     server_tokens off;
     # Enable HSTS after validating HTTPS and renewal:
     # add_header Strict-Transport-Security "max-age=31536000" always;
-    root /opt/orbitsms/artifacts/sms-gateway/dist/public;
+    root /opt/sendcitoph/artifacts/sms-gateway/dist/public;
     index index.html;
     client_max_body_size 16m;
     location /api/ {

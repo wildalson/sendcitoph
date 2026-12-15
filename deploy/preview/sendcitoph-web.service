@@ -1,0 +1,26 @@
+[Unit]
+Description=SendcitoPH private preview web server
+After=sendcitoph-api.service
+Wants=sendcitoph-api.service
+
+[Service]
+User=sendcitoph-web
+Group=sendcitoph-web
+RuntimeDirectory=sendcitoph-web
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/sbin/nginx -t -e stderr -c /etc/sendcitoph/preview.conf
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/sendcitoph/preview.conf -g "daemon off;"
+KillSignal=SIGQUIT
+KillMode=mixed
+Restart=on-failure
+RestartSec=5s
+MemoryMax=128M
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

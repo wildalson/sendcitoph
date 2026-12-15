@@ -2,6 +2,8 @@
 
 Rehearse the release on a separate database and host before switching the live traffic. Start with `ORBIT_SANDBOX_ONLY=true`. Keep your existing upstream credentials and confirm all release checks below before enabling live sends.
 
+For an SSH-only sandbox on an existing host, see [Private preview](preview/README.md).
+
 ## Build and database
 
 1. Use the repo's Node 24 environment and install the locked dependencies with `pnpm install --frozen-lockfile`.
@@ -55,9 +57,9 @@ Sign in and configure MFA before onboarding customers. The script does not inser
 ## Configure the Vultr host
 
 1. Point your domain DNS to the instance. Permit inbound TCP 80 and 443. Restrict SSH to administrator addresses, and keep the API and PostgreSQL ports private. For a separate database host, restrict access to the application host and use the database provider's verified TLS setup.
-2. Install Nginx and an ACME client. Make the ACME challenge directory reachable over HTTP, issue the certificate for the real domain, then enable the TLS block in `nginx/orbitsms.conf.example`. Replace the example domain and certificate and release paths. Run `sudo nginx -t` before reloading.
-3. Create an unprivileged service account such as `orbitsms`. Give it read access to the built API and any SMPP certificate files. Use a root-owned `/etc/orbitsms/api.env` with mode 0600 and populate it from `api.env.example`. Set `HOST=127.0.0.1`, `PORT=8080`, and `ALLOWED_ORIGINS` to the exact HTTPS portal origin. Use only the local Nginx proxy for the API.
-4. Use `systemd/orbitsms-api.service.example` as `/etc/systemd/system/orbitsms-api.service`, with the correct Node binary, account and installed paths. Run `sudo systemctl daemon-reload`, `sudo systemctl enable --now orbitsms-api`, and `sudo journalctl -u orbitsms-api -n 100 --no-pager` to check startup.
+2. Install Nginx and an ACME client. Make the ACME challenge directory reachable over HTTP, issue the certificate for the real domain, then enable the TLS block in `nginx/sendcitoph.conf.example`. Replace the example domain and certificate and release paths. Run `sudo nginx -t` before reloading.
+3. Create an unprivileged service account such as `sendcitoph`. Give it read access to the built API and any SMPP certificate files. Use a root-owned `/etc/sendcitoph/api.env` with mode 0600 and populate it from `api.env.example`. Set `HOST=127.0.0.1`, `PORT=8080`, and `ALLOWED_ORIGINS` to the exact HTTPS portal origin. Use only the local Nginx proxy for the API.
+4. Use `systemd/sendcitoph-api.service.example` as `/etc/systemd/system/sendcitoph-api.service`, with the correct Node binary, account and installed paths. Run `sudo systemctl daemon-reload`, `sudo systemctl enable --now sendcitoph-api`, and `sudo journalctl -u sendcitoph-api -n 100 --no-pager` to check startup.
 5. If the upstream providers use HTTPS or SMPP, set the exact allowed destinations in `ORBIT_GATEWAY_HOSTS`. Laaffic uses its own adapter. Generic HTTPS is compatible with the adapter's JSON and auth contract, so verify the actual supplier request and response. Set the customer retail SMS rate separately from the supplier cost.
 6. Enable `ORBIT_A2P_ENABLED=true` when you are ready for customer HTTP API access. To provision TLS SMPP ingress, configure the optional port and TLS key/cert in the environment file and allow that port only to approved client IP ranges. Keep the SMPP endpoint separate from HTTPS. Test certificate renewal and configure a service restart or reload process for newly issued SMPP files.
 

@@ -7,7 +7,7 @@ import {
 const valid: NodeJS.ProcessEnv = {
   NODE_ENV: "production",
   PORT: "8080",
-  DATABASE_URL: "postgresql://orbitsms@localhost/orbitsms",
+  DATABASE_URL: "postgresql://sendcitoph@localhost/sendcitoph",
   ALLOWED_ORIGINS: "https://sms.example.com",
   AUTH_TOKEN_SECRET: "1234567890abcdefghijklmnopqrstuv",
   ORBIT_SANDBOX_ONLY: "true",

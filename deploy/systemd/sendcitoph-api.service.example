@@ -3,10 +3,10 @@ Description=SendcitoPH API and message worker
 After=network-online.target
 Wants=network-online.target
 [Service]
-User=orbitsms
-Group=orbitsms
-WorkingDirectory=/opt/orbitsms/artifacts/api-server
-EnvironmentFile=/etc/orbitsms/api.env
+User=sendcitoph
+Group=sendcitoph
+WorkingDirectory=/opt/sendcitoph/artifacts/api-server
+EnvironmentFile=/etc/sendcitoph/api.env
 ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
 Restart=on-failure
 RestartSec=5

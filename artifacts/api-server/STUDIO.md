@@ -1,6 +1,7 @@
 # SendcitoPH studio
 
-The studio uses the existing PostgreSQL database and account system. Apply [studio-migration.sql](../../lib/db/studio-migration.sql) to an existing SendcitoPH database before starting the new server. The migration adds tables and indexes. New databases can use the complete Drizzle schema.
+The studio shares the SendcitoPH PostgreSQL database and account system. Follow the [database setup and upgrade instructions](../../deploy/README.md#apply-the-schema) before starting the API.
+
 
 - Keep the API running for scheduled campaigns, automation, and scheduled backups.
 - Set a persistent `AUTH_TOKEN_SECRET` (or `SESSION_SECRET`). Set a persistent `ORBIT_VAULT_KEY` before storing live gateway credentials or backups. Changing the vault key prevents existing data from being decrypted.
