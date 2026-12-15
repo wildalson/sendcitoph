@@ -1,3 +1,4 @@
+import { lazy, Suspense, Component, type ReactNode } from "react";
 import { can, type Permission } from "@workspace/api-zod/permissions";
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -7,25 +8,57 @@ import { AuthProvider, useAuth } from "@/hooks/useAuth";
 import { LanguageProvider } from "@/hooks/useLang";
 import Layout from "@/components/Layout";
 import AdminLayout from "@/components/AdminLayout";
-import IntegrationPage, { AdminApplications } from "@/pages/integration";
-import LoginPage from "@/pages/login";
-import DashboardPage from "@/pages/dashboard";
-import TasksPage from "@/pages/tasks";
-import Studio from "@/pages/studio";
-import "./studio.css";
-import TaskDetailPage from "@/pages/task-detail";
-import RecordsPage from "@/pages/records";
-import BillingPage from "@/pages/billing";
-import StatsPage from "@/pages/stats";
-import WorkspacesPage from "@/pages/workspaces";
-import NotFound from "@/pages/not-found";
-import AdminDashboard from "@/pages/admin/admin-dashboard";
-import AdminClients from "@/pages/admin/admin-clients";
-import AdminClientDetail from "@/pages/admin/admin-client-detail";
-import AdminChannels from "@/pages/admin/admin-channels";
-import AdminLogs from "@/pages/admin/admin-logs";
-import AdminSettings from "@/pages/admin/admin-settings";
 
+import "./studio.css";
+
+const LoginPage = lazy(() => import("@/pages/login"));
+const DashboardPage = lazy(() => import("@/pages/dashboard"));
+const TasksPage = lazy(() => import("@/pages/tasks"));
+const Studio = lazy(() => import("@/pages/studio"));
+const TaskDetailPage = lazy(() => import("@/pages/task-detail"));
+const RecordsPage = lazy(() => import("@/pages/records"));
+const BillingPage = lazy(() => import("@/pages/billing"));
+const StatsPage = lazy(() => import("@/pages/stats"));
+const WorkspacesPage = lazy(() => import("@/pages/workspaces"));
+const NotFound = lazy(() => import("@/pages/not-found"));
+const AdminDashboard = lazy(() => import("@/pages/admin/admin-dashboard"));
+const AdminClients = lazy(() => import("@/pages/admin/admin-clients"));
+const AdminClientDetail = lazy(
+  () => import("@/pages/admin/admin-client-detail"),
+);
+const AdminChannels = lazy(() => import("@/pages/admin/admin-channels"));
+const AdminLogs = lazy(() => import("@/pages/admin/admin-logs"));
+const AdminReconciliation = lazy(() => import("@/pages/admin/reconciliation"));
+const AdminSettings = lazy(() => import("@/pages/admin/admin-settings"));
+const IntegrationPage = lazy(() => import("@/pages/integration"));
+const AdminApplications = lazy(() =>
+  import("@/pages/integration").then((m) => ({ default: m.AdminApplications })),
+);
+
+class PageBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main className="min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center">
+        <h1 className="font-semibold">This page could not load</h1>
+        <p className="text-sm text-muted-foreground">
+          Reload to get the latest version. Check message records before
+          resubmitting a send.
+        </p>
+        <button
+          className="rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground"
+          onClick={() => window.location.reload()}
+        >
+          Reload portal
+        </button>
+      </main>
+    );
+  }
+}
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -118,6 +151,10 @@ function Router() {
         component={() => <AdminRoute component={AdminChannels} />}
       />
       <Route
+        path="/admin/reconciliation"
+        component={() => <AdminRoute component={AdminReconciliation} />}
+      />
+      <Route
         path="/admin/logs"
         component={() => <AdminRoute component={AdminLogs} />}
       />
@@ -207,7 +244,11 @@ function App() {
         <LanguageProvider>
           <TooltipProvider>
             <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, "")}>
-              <Router />
+              <PageBoundary>
+                <Suspense fallback={<Spinner />}>
+                  <Router />
+                </Suspense>
+              </PageBoundary>
             </WouterRouter>
             <Toaster />
           </TooltipProvider>

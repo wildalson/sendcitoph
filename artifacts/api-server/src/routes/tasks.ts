@@ -1,5 +1,6 @@
 import { Router } from "express";
 import {
+  a2pRequests,
   db,
   tasksTable,
   productsTable,
@@ -7,7 +8,7 @@ import {
   jobs,
   messageRecordsTable,
 } from "@workspace/db";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, count } from "drizzle-orm";
 import { CreateTaskBody, ListTasksQueryParams } from "@workspace/api-zod";
 import { legacyQueue } from "./studio";
 import crypto from "crypto";
@@ -42,6 +43,21 @@ router.get("/tasks", async (req, res) => {
   const params = parsed.data;
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 20;
+  if (
+    !Number.isInteger(page) ||
+    page < 1 ||
+    page > 100000 ||
+    !Number.isInteger(pageSize) ||
+    pageSize < 1 ||
+    pageSize > 100 ||
+    (params.productId !== undefined &&
+      (!Number.isInteger(params.productId) ||
+        params.productId < 1 ||
+        params.productId > 2147483647))
+  ) {
+    res.status(400).json({ error: "Invalid pagination or workspace ID" });
+    return;
+  }
 
   const conditions = [];
   const user = (req as any).user;
@@ -69,15 +85,15 @@ router.get("/tasks", async (req, res) => {
     .limit(pageSize)
     .offset((page - 1) * pageSize);
 
-  const total = await db
-    .select({ id: tasksTable.id })
+  const [totals] = await db
+    .select({ total: count() })
     .from(tasksTable)
     .leftJoin(productsTable, eq(tasksTable.productId, productsTable.id))
     .where(whereClause);
 
   res.json({
     data: tasks.map((r) => mapTask(r.task, r.productName ?? "")),
-    total: total.length,
+    total: totals.total,
     page,
     pageSize,
   });
@@ -93,6 +109,7 @@ router.post("/tasks", async (req, res) => {
     parsed.data;
   const senderId = parsed.data.senderId?.trim() ?? "";
 
+  const user = (req as any).user;
   const [productRow] = await db
     .select({
       product: productsTable,
@@ -100,7 +117,12 @@ router.post("/tasks", async (req, res) => {
     })
     .from(productsTable)
     .leftJoin(usersTable, eq(productsTable.userId, usersTable.id))
-    .where(eq(productsTable.id, productId));
+    .where(
+      and(
+        eq(productsTable.id, productId),
+        user.role === "admin" ? undefined : eq(productsTable.userId, user.id),
+      ),
+    );
 
   if (!productRow) {
     res.status(400).json({ error: "Product not found" });
@@ -108,12 +130,6 @@ router.post("/tasks", async (req, res) => {
   }
   const product = productRow.product;
   const owner = productRow.user;
-  const user = (req as any).user;
-  if (user.role !== "admin" && product.userId !== user.id) {
-    res.status(403).json({ error: "Forbidden" });
-    return;
-  }
-
   if (!owner) {
     res.sendStatus(400);
     return;
@@ -143,7 +159,11 @@ router.post("/tasks", async (req, res) => {
 });
 
 router.get("/tasks/:id", async (req, res) => {
-  const id = parseInt(req.params.id);
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+    res.sendStatus(404);
+    return;
+  }
   const [row] = await db
     .select({
       task: tasksTable,
@@ -178,7 +198,11 @@ router.get("/tasks/:id", async (req, res) => {
 });
 
 router.delete("/tasks/:id", async (req, res) => {
-  const id = parseInt(req.params.id);
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+    res.sendStatus(404);
+    return;
+  }
   const [row] = await db
     .select({ taskId: tasksTable.id })
     .from(tasksTable)
@@ -196,6 +220,12 @@ router.delete("/tasks/:id", async (req, res) => {
     return;
   }
   const result = await db.transaction(async (tx) => {
+    const [task] = await tx
+      .select({ id: tasksTable.id })
+      .from(tasksTable)
+      .where(eq(tasksTable.id, id))
+      .for("update");
+    if (!task) return false;
     const [job] = await tx
       .select({ id: jobs.id })
       .from(jobs)
@@ -206,17 +236,20 @@ router.delete("/tasks/:id", async (req, res) => {
       .from(messageRecordsTable)
       .where(eq(messageRecordsTable.taskId, id))
       .limit(1);
-    if (job || record) return false;
+    const [request] = await tx
+      .select({ id: a2pRequests.id })
+      .from(a2pRequests)
+      .where(eq(a2pRequests.task, id))
+      .limit(1);
+    if (job || record || request) return false;
     await tx.delete(tasksTable).where(eq(tasksTable.id, id));
     return true;
   });
   if (!result) {
-    res
-      .status(409)
-      .json({
-        error:
-          "Cancel queued campaigns from Campaigns. Campaign history with delivery records is retained.",
-      });
+    res.status(409).json({
+      error:
+        "Cancel queued campaigns from Campaigns. Campaign history with delivery records is retained.",
+    });
     return;
   }
   res.status(204).end();

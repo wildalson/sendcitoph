@@ -1,14 +1,24 @@
 import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
 import { useEffect, useState } from "react";
-import { Download, Search } from "lucide-react";
+import { Download, RefreshCw, Search } from "lucide-react";
+import { formatPhp } from "@/components/ClientWallet";
+const deliveryStates: Record<string, { label: string; color: string }> = {
+  processing: { label: "Submitting", color: "text-primary" },
+  submitted: { label: "Awaiting receipt", color: "text-blue-700" },
+  delivered: { label: "Delivered", color: "text-green-700" },
+  failed: { label: "Failed", color: "text-red-700" },
+  unknown: { label: "Outcome uncertain", color: "text-amber-700" },
+  simulated: { label: "Simulated", color: "text-muted-foreground" },
+};
+
 const fields = [
   ["source", "Source", ["PORTAL", "HTTP", "SMPP"]],
   ["operator", "Operator", ["Globe", "Smart", "DITO", "Unknown"]],
   [
     "result",
     "Results",
-    ["submitted", "delivered", "failed", "unknown", "simulated"],
+    ["processing", "submitted", "delivered", "failed", "unknown", "simulated"],
   ],
   ["type", "Type", ["SMS", "VOICE"]],
   ["messageType", "Message type", ["SMS", "MMS"]],
@@ -21,6 +31,7 @@ type Row = {
   recipient: string;
   result: string;
   cost: number;
+  held?: string;
   createdTime: string;
   sendingTime: string | null;
   content: string;
@@ -61,6 +72,7 @@ export default function RecordsPage() {
     [page, setPage] = useState(1),
     [data, setData] = useState<Data>(),
     [loading, setLoading] = useState(true),
+    [refreshIndex, setRefreshIndex] = useState(0),
     [error, setError] = useState("");
   const set = (k: string, v: string) => setFilters((f) => ({ ...f, [k]: v }));
   const params = () =>
@@ -90,7 +102,7 @@ export default function RecordsPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [applied, page, token]);
+  }, [applied, page, token, refreshIndex]);
   async function download() {
     try {
       const q = params();
@@ -104,28 +116,29 @@ export default function RecordsPage() {
       a.href = url;
       a.download = "message-records.csv";
       a.click();
-      URL.revokeObjectURL(url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
     } catch (e) {
       setError(String(e));
     }
   }
   const money = (n: number) =>
-    `${data?.currency === "USD" ? "$" : "₱"}${n.toFixed(4)}`;
+    data?.currency === "USD" ? `$${n.toFixed(6)}` : formatPhp(n.toFixed(6));
   const s = data?.summary;
+  const simulated = data ? data.total - data.summary.totalSent : 0;
   const headers = [
     "App name",
     "Message type",
     "Operator",
     "Recipient",
-    "Result",
-    "Cost",
+    "Status",
+    "Billed cost",
+    "Held (PHP)",
     "Created time",
     "Sending time",
-    "SMS/MMS content",
+    "Message content",
     "Sender ID",
     "Message ID",
-    "Billed number",
-    "Status",
+    "Billed segments",
     "Finishing time",
   ];
   return (
@@ -154,12 +167,15 @@ export default function RecordsPage() {
       </div>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {[
-          ["Amount cost", s ? money(s.cost) : "—"],
-          ["Billed count", s?.billed],
-          ["Total sent", s?.totalSent],
-          ["Successful sends", s?.successful],
-          ["Failed sends", s?.failed],
-          ["Send success rate", s ? `${s.successRate.toFixed(2)}%` : "—"],
+          ["Billed cost", s ? money(s.cost) : "—"],
+          ["Billed segments", s?.billed],
+          ["Live records", s?.totalSent],
+          ["Confirmed delivered", s?.successful],
+          ["Failed", s?.failed],
+          [
+            "Delivery rate",
+            s?.totalSent ? `${s.successRate.toFixed(2)}%` : "—",
+          ],
         ].map(([label, value]) => (
           <div
             key={label}
@@ -208,7 +224,9 @@ export default function RecordsPage() {
             >
               <option value="">All</option>
               {options.map((x) => (
-                <option key={x}>{x}</option>
+                <option key={x} value={x}>
+                  {key === "result" ? deliveryStates[x].label : x}
+                </option>
               ))}
             </select>
           </label>
@@ -252,11 +270,21 @@ export default function RecordsPage() {
         >
           Reset
         </button>
+        <button
+          type="button"
+          className="border border-border rounded p-2 text-xs flex justify-center gap-1 disabled:opacity-50"
+          onClick={() => setRefreshIndex((index) => index + 1)}
+          disabled={loading}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+          Refresh
+        </button>
         {user && can(user, "exportReports") && (
           <button
             type="button"
-            className="border border-border rounded p-2 text-xs flex justify-center gap-1"
+            className="border border-border rounded p-2 text-xs flex justify-center gap-1 disabled:opacity-50"
             onClick={() => void download()}
+            disabled={loading || !data?.total}
           >
             <Download size={14} />
             Export CSV
@@ -264,8 +292,10 @@ export default function RecordsPage() {
         )}
       </form>
       <p className="text-xs text-muted-foreground">
-        Filtered totals · Philippines time · Actual billed cost · Operator may
-        be prefix-estimated; unknown MNC is not inferred.
+        Filtered totals · Philippines time · {simulated.toLocaleString()}{" "}
+        simulated records. Held funds reduce your available PHP balance until
+        delivery is resolved. Operator names may be estimated from number
+        prefixes.
         {data?.rate
           ? ` USD display at ₱${data.rate}/USD; ledger remains PHP.`
           : ""}
@@ -292,42 +322,54 @@ export default function RecordsPage() {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={14} className="p-5">
+                <td colSpan={headers.length} className="p-5">
                   Loading records…
                 </td>
               </tr>
             ) : !data?.rows.length ? (
               <tr>
-                <td colSpan={14} className="p-5 text-muted-foreground">
+                <td
+                  colSpan={headers.length}
+                  className="p-5 text-muted-foreground"
+                >
                   No records found
                 </td>
               </tr>
             ) : (
-              data.rows.map((r) => (
-                <tr key={r.id} className="border-t border-border">
-                  <td className="p-3">{r.appName}</td>
-                  <td className="p-3">{r.messageType}</td>
-                  <td className="p-3">{r.operator}</td>
-                  <td className="p-3 font-mono">{r.recipient}</td>
-                  <td
-                    className={`p-3 ${r.result === "delivered" ? "text-green-700" : r.result === "failed" ? "text-red-700" : "text-muted-foreground"}`}
-                    title={r.failReason}
-                  >
-                    {r.result}
-                  </td>
-                  <td className="p-3 font-mono">{money(r.cost)}</td>
-                  <td className="p-3">{time(r.createdTime)}</td>
-                  <td className="p-3">{time(r.sendingTime)}</td>
-                  <td className="p-3 max-w-[280px] truncate" title={r.content}>
-                    {r.content}
-                  </td>
-                  <td className="p-3">{r.senderId || "—"}</td>
-                  <td className="p-3 font-mono">{r.messageId}</td>
-                  <td className="p-3">{r.billedNumber}</td>
-                  <td className="p-3">{r.status}</td>
-                  <td className="p-3">{time(r.finishingTime)}</td>
-                </tr>
-              ))
+              data.rows.map((r) => {
+                const state =
+                  deliveryStates[r.status] ?? deliveryStates[r.result];
+                return (
+                  <tr key={r.id} className="border-t border-border">
+                    <td className="p-3">{r.appName}</td>
+                    <td className="p-3">{r.messageType}</td>
+                    <td className="p-3">{r.operator}</td>
+                    <td className="p-3 font-mono">{r.recipient}</td>
+                    <td
+                      className={`p-3 font-medium ${state?.color ?? "text-muted-foreground"}`}
+                      title={r.failReason}
+                    >
+                      {state?.label ?? "—"}
+                    </td>
+                    <td className="p-3 font-mono">{money(r.cost)}</td>
+                    <td className="p-3 font-mono">
+                      {r.held && Number(r.held) > 0 ? formatPhp(r.held) : "—"}
+                    </td>
+                    <td className="p-3">{time(r.createdTime)}</td>
+                    <td className="p-3">{time(r.sendingTime)}</td>
+                    <td
+                      className="p-3 max-w-[280px] truncate"
+                      title={r.content}
+                    >
+                      {r.content}
+                    </td>
+                    <td className="p-3">{r.senderId || "—"}</td>
+                    <td className="p-3 font-mono">{r.messageId}</td>
+                    <td className="p-3">{r.billedNumber}</td>
+                    <td className="p-3">{time(r.finishingTime)}</td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>

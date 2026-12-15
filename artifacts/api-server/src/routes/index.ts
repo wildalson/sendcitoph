@@ -8,13 +8,14 @@ import recordsRouter from "./records";
 import billingRouter from "./billing";
 import dashboardRouter from "./dashboard";
 import adminRouter from "./admin";
+import reconciliationRouter from "./reconciliation";
 import { requireAuth } from "../lib/auth";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
-import studioRouter,{receipts} from "./studio";
+import studioRouter, { receipts } from "./studio";
 router.use(receipts);
 import { a2pIngress, a2pAdmin } from "./a2p";
 router.use(a2pIngress);
@@ -27,6 +28,7 @@ router.use(tasksRouter);
 router.use(recordsRouter);
 router.use(billingRouter);
 router.use(dashboardRouter);
+router.use(reconciliationRouter);
 router.use(adminRouter);
 
 export default router;

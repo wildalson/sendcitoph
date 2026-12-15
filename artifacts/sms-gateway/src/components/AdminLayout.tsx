@@ -15,6 +15,7 @@ import {
   Menu,
   X,
   ShieldCheck,
+  ListChecks,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import Brand from "@/components/Brand";
@@ -28,6 +29,7 @@ const NAV_ITEMS = [
   },
   { label: "Clients", href: "/admin/clients", icon: Users },
   { label: "SMS Logs", href: "/admin/logs", icon: MessageSquare },
+  { label: "Reconciliation", href: "/admin/reconciliation", icon: ListChecks },
   { label: "Channels", href: "/admin/channels", icon: Radio },
   { label: "Provider routes", href: "/admin/studio/gateways", icon: Radio },
   { label: "Sender reviews", href: "/admin/studio/senders", icon: BadgeCheck },

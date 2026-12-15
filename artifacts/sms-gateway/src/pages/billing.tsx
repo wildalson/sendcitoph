@@ -5,51 +5,109 @@ import {
   useListBilling,
   useGetBillingSummary,
   useListProducts,
+  type BillingRecord,
+  type BillingListResponse,
+  type BillingSummary,
 } from "@workspace/api-client-react";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { useLang } from "@/hooks/useLang";
+import {
+  ClientWallet,
+  formatPhp,
+  useClientSummary,
+} from "@/components/ClientWallet";
 
-function exportToCsv(records: any[]) {
+interface LedgerEntry extends BillingRecord {
+  amountExact?: string;
+  balanceAfter?: string | null;
+}
+
+interface ClientBillingSummary extends BillingSummary {
+  totalExpenseExact?: string;
+  totalSimulated?: number;
+}
+
+function entryKind(row: LedgerEntry) {
+  if (row.type === "sms") return row.messageCount > 0 ? "sms" : "deduction";
+  return row.amount < 0 ? "deduction" : "recharge";
+}
+
+function walletChange(row: LedgerEntry) {
+  const amount = row.amountExact ?? row.amount.toFixed(6);
+  return row.type === "sms" &&
+    !amount.startsWith("-") &&
+    !/^0(?:\.0+)?$/.test(amount)
+    ? `-${amount}`
+    : amount;
+}
+
+function csvText(value: string) {
+  const safe = /^[\t\r\n]|^\s*[=+@-]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function manilaTime(value: string) {
+  return new Date(value).toLocaleString("en-PH", {
+    timeZone: "Asia/Manila",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+function exportToCsv(records: LedgerEntry[]) {
   const headers = [
     "ID",
     "Workspace",
     "Type",
     "Task",
-    "Amount (₱)",
-    "Messages",
+    "Wallet change (PHP)",
+    "Balance after (PHP)",
+    "Billed segments",
     "Description",
-    "Created At",
+    "Created (Manila time)",
   ];
-  const rows = records.map((r) => [
-    r.id,
-    r.productName,
-    r.type,
-    r.taskName ?? "",
-    r.amount.toFixed(2),
-    r.messageCount,
-    `"${(r.description ?? "").replace(/"/g, '""')}"`,
-    new Date(r.createdAt).toLocaleString(),
+  const rows = records.map((row) => [
+    row.id,
+    csvText(row.productName),
+    entryKind(row),
+    csvText(row.taskName ?? ""),
+    walletChange(row),
+    row.balanceAfter ?? "",
+    row.messageCount,
+    csvText(row.description ?? ""),
+    csvText(manilaTime(row.createdAt)),
   ]);
-  const csv = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+  const csv = [headers.join(","), ...rows.map((row) => row.join(","))].join(
+    "\r\n",
+  );
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `billing-records-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `billing-records-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
 
 export default function BillingPage() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
+  const zh = lang === "zh";
   const { user } = useAuth();
   const [page, setPage] = useState(1);
   const [productId, setProductId] = useState<number | undefined>();
   const pageSize = 20;
 
   const params = { page, pageSize, productId };
-  const { data, isLoading } = useListBilling(params);
-  const { data: summary } = useGetBillingSummary();
+  const { data, isLoading, isError } = useListBilling<
+    Omit<BillingListResponse, "data"> & { data: LedgerEntry[] }
+  >(params);
+  const { data: summary } = useGetBillingSummary<ClientBillingSummary>();
+  const wallet = useClientSummary();
   const { data: products } = useListProducts();
   const totalPages = data ? Math.ceil(data.total / pageSize) : 1;
 
@@ -76,21 +134,25 @@ export default function BillingPage() {
         )}
       </div>
 
+      <ClientWallet wallet={wallet.data?.wallet} loading={wallet.isLoading} />
+
       {summary && (
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             {
               label: t("totalExpense"),
-              value: `₱${summary.totalExpense.toFixed(2)}`,
+              value: formatPhp(
+                summary.totalExpenseExact ?? summary.totalExpense.toFixed(6),
+              ),
               color: "text-primary",
             },
             {
-              label: t("totalMessages"),
+              label: zh ? "计费短信分段" : "Billed segments",
               value: summary.totalMessages.toLocaleString(),
               color: "text-foreground",
             },
             {
-              label: t("totalSent"),
+              label: zh ? "正式发送记录" : "Live records",
               value: summary.totalSent.toLocaleString(),
               color: "text-blue-700",
             },
@@ -105,9 +167,9 @@ export default function BillingPage() {
               color: "text-destructive",
             },
             {
-              label: t("deliveryRate"),
-              value: `${summary.deliveryRate}%`,
-              color: "text-amber-700",
+              label: zh ? "模拟记录" : "Simulated records",
+              value: summary.totalSimulated?.toLocaleString() ?? "—",
+              color: "text-muted-foreground",
             },
           ].map((s) => (
             <div
@@ -159,16 +221,19 @@ export default function BillingPage() {
                   {t("task")}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {t("amountPhp")}
+                  {zh ? "钱包变动（₱）" : "Wallet change (₱)"}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {t("messages")}
+                  {zh ? "变动后余额（₱）" : "Balance after (₱)"}
+                </th>
+                <th className="text-right px-4 py-3 text-muted-foreground font-medium">
+                  {zh ? "计费分段" : "Billed segments"}
                 </th>
                 <th className="text-left px-4 py-3 text-muted-foreground font-medium">
                   {t("description")}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {t("created")}
+                  {zh ? "创建时间（马尼拉）" : "Created (Manila)"}
                 </th>
               </tr>
             </thead>
@@ -176,20 +241,24 @@ export default function BillingPage() {
               {isLoading ? (
                 Array.from({ length: 6 }).map((_, i) => (
                   <tr key={i} className="border-b border-border/50">
-                    {Array.from({ length: 8 }).map((_, j) => (
+                    {Array.from({ length: 9 }).map((_, j) => (
                       <td key={j} className="px-4 py-3">
                         <div className="h-3 bg-muted rounded animate-pulse" />
                       </td>
                     ))}
                   </tr>
                 ))
-              ) : data?.data.length === 0 ? (
+              ) : isError || data?.data.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-4 py-12 text-center text-muted-foreground"
                   >
-                    {t("noBilling")}
+                    {isError
+                      ? zh
+                        ? "无法加载账单记录。"
+                        : "Unable to load billing records."
+                      : t("noBilling")}
                   </td>
                 </tr>
               ) : (
@@ -210,14 +279,25 @@ export default function BillingPage() {
                       <span
                         className={`px-1.5 py-0.5 rounded border capitalize ${b.type === "sms" ? "bg-blue-500/10 text-blue-700 border-blue-500/20" : "bg-green-500/10 text-green-700 border-green-500/20"}`}
                       >
-                        {b.type === "sms" ? t("sms") : t("recharge")}
+                        {entryKind(b) === "sms"
+                          ? zh
+                            ? "短信扣费"
+                            : "SMS charge"
+                          : entryKind(b) === "deduction"
+                            ? zh
+                              ? "扣减"
+                              : "Deduction"
+                            : t("recharge")}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-foreground max-w-[120px] truncate">
                       {b.taskName ?? "—"}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-primary">
-                      ₱{b.amount.toFixed(2)}
+                      {formatPhp(walletChange(b))}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono text-foreground">
+                      {formatPhp(b.balanceAfter)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-foreground">
                       {b.messageCount.toLocaleString()}
@@ -226,14 +306,7 @@ export default function BillingPage() {
                       {b.description}
                     </td>
                     <td className="px-4 py-2.5 text-right text-muted-foreground">
-                      {new Date(b.createdAt).toLocaleString("en-US", {
-                        year: "numeric",
-                        month: "2-digit",
-                        day: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        hour12: false,
-                      })}
+                      {manilaTime(b.createdAt)}
                     </td>
                   </tr>
                 ))

@@ -99,7 +99,11 @@ type Props = Data & {
   edit: (node: ReactNode) => void;
 };
 const money = (amount: number) =>
-  amount.toLocaleString("en-PH", { style: "currency", currency: "PHP" });
+  amount.toLocaleString("en-PH", {
+    style: "currency",
+    currency: "PHP",
+    maximumFractionDigits: 6,
+  });
 const date = (value: string, zone: string) =>
   new Date(value).toLocaleString("en-PH", {
     timeZone: zone,
@@ -588,7 +592,9 @@ function Compose(p: Props) {
   const cost = messages.reduce(
     (total, message) =>
       total +
-      (message.routes[0]?.g.id === "test" ? 0 : (account?.smsRate ?? 0)),
+      (message.routes[0]?.g.id === "test"
+        ? 0
+        : (account?.smsRate ?? 0) * message.info.segments),
     0,
   );
   async function queue() {
@@ -790,7 +796,7 @@ function Compose(p: Props) {
             <b>{messages.reduce((a, m) => a + m.info.segments, 0)}</b>
           </div>
           <div className="line">
-            {t("Estimated account charge|预计账户费用")}
+            {t("Estimated hold · PHP per segment|预计冻结金额 · 按短信段计费")}
             <b>{result.error ? "—" : money(cost)}</b>
           </div>
           <Tabs
@@ -1813,6 +1819,7 @@ function Connections(p: Props) {
               ...v,
               id: g?.id ?? crypto.randomUUID(),
               enabled: g?.enabled ?? true,
+              smppTls: v.protocol === "SMPP" ? v.smppTls === "true" : undefined,
             },
             credentials:
               v.key || v.password || v.app || v.receipt
@@ -1844,7 +1851,21 @@ function Connections(p: Props) {
             label="SMPP port|SMPP 端口"
             id="port"
             type="number"
-            value={g?.port ?? 2775}
+            value={g?.port ?? 3550}
+          />
+          <Field
+            label="SMPP transport|SMPP 传输"
+            id="smppTls"
+            options={[
+              ["true", t("TLS with certificate verification|TLS（验证证书）")],
+              [
+                "false",
+                t(
+                  "Plaintext (trusted private networks only)|明文（仅限可信私有网络）",
+                ),
+              ],
+            ]}
+            value={String(g?.protocol === "SMPP" ? (g.smppTls ?? false) : true)}
           />
           <Field
             label="Countries · PH,US / ALL|国家 · PH,US / ALL"
@@ -1872,7 +1893,7 @@ function Connections(p: Props) {
         </div>
         <small>
           {t(
-            "Laaffic uses a fixed host. For other routes, allow the host on the server. Leave all credentials blank to keep existing secrets.|Laaffic 使用固定主机。其他路由须在服务器授权主机。凭据全部留空可保留原值。",
+            "Laaffic uses a fixed host. For other routes, allow the host on the server. For SMPP, enter the provider’s actual TLS port and use a hostname that matches its certificate. Leave all credentials blank to keep existing secrets.|Laaffic 使用固定主机。其他路由须在服务器授权主机。SMPP 使用供应商的 TLS 端口和与证书相符的主机名。凭据全部留空可保留原值。",
           )}
         </small>
         <div className="pair">
@@ -2050,7 +2071,13 @@ function Connections(p: Props) {
         ]}
         rows={p.gateways.map((g) => [
           g.name,
-          g.id === "test" ? "Local" : g.protocol,
+          g.id === "test"
+            ? "Local"
+            : g.protocol === "SMPP"
+              ? g.smppTls
+                ? t("SMPP over TLS|SMPP（TLS）")
+                : t("SMPP plaintext|SMPP（明文）")
+              : g.protocol,
           g.countries,
           g.id === "test" ? "—" : g.priority,
           g.rate,
@@ -2839,6 +2866,7 @@ function Settings(p: Props) {
               ) : settings.google ? (
                 <Google
                   client={settings.google}
+                  nonce={settings.googleLinkNonce}
                   onToken={(credential) => secure("google", credential)}
                 />
               ) : (
@@ -2881,12 +2909,12 @@ const guides = [
   [
     "compose",
     "Encoding and estimates|编码与费用",
-    "GSM-7 uses 160 units, or 153 per multipart segment. Unicode uses 70 or 67. Estimates use personalized text and the first eligible route. Account charges follow the existing delivered-message rate.|GSM-7 单段160单位，多段每段153。Unicode 为70或67。按替换后的内容和首选路由预估。账户按送达单价扣费。",
+    "GSM-7 uses 160 units, or 153 per multipart segment. Unicode uses 70 or 67. Estimates use personalized text and the first eligible route. Live sends reserve the price of every segment. Confirmed delivery posts the charge.|GSM-7 单段160单位，多段每段153。Unicode 为70或67。按替换后的内容和首选路由预估。实时发送按段冻结金额，确认送达后扣费。",
   ],
   [
     "gateways",
     "Provider setup|供应商设置",
-    "Laaffic requires App ID, key and secret. Add trusted SMPP host:port or HTTPS hostname to ORBIT_GATEWAY_HOSTS. HTTPS POST sends recipient, content, senderId and appId with X-API-Key and Bearer secret. Return JSON with messageId. To forward opt-outs to the receipt URL, post recipient and body with the receipt token. SMPP uses a plain transceiver bind on a trusted network and supports single-segment messages in Studio.|Laaffic 需要应用 ID、密钥和密码。将 SMPP 主机:端口或 HTTPS 域名加入 ORBIT_GATEWAY_HOSTS。HTTPS POST 发送 recipient、content、senderId、appId，使用 X-API-Key 和 Bearer 密钥。返回 messageId。SMPP 仅适用可信网络，工作台支持单段短信。",
+    "Laaffic requires App ID, key and secret. Add trusted SMPP host:port or HTTPS hostname to ORBIT_GATEWAY_HOSTS. HTTPS POST sends recipient, content, senderId and appId with X-API-Key and Bearer secret. Return JSON with messageId. To forward opt-outs to the receipt URL, post recipient and body with the receipt token. SMPP uses a transceiver bind and supports single-segment messages. Use certificate-validated TLS for public provider endpoints.|Laaffic 需要应用 ID、密钥和密码。将 SMPP 主机:端口或 HTTPS 域名加入 ORBIT_GATEWAY_HOSTS。HTTPS POST 发送 recipient、content、senderId、appId，使用 X-API-Key 和 Bearer 密钥。返回 messageId。SMPP 使用收发绑定，仅支持单段短信。公开端点使用验证证书的 TLS。",
   ],
   [
     "reports",

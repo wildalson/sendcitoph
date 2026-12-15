@@ -36,7 +36,11 @@ import { sendMessagesOverLaafficHttp } from "../lib/laaffic-reports";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
   refreshTaskCounters,
-  chargeDeliveredRecords,
+  reserveCredit,
+  allocateCredit,
+  releaseUnallocated,
+  settleRecord,
+  interruptJob,
 } from "../lib/delivery-charging";
 import { logger } from "../lib/logger";
 import {
@@ -114,7 +118,12 @@ async function workspace(tx: Tx, user: User) {
   const products = await tx
     .select()
     .from(productsTable)
-    .where(eq(productsTable.userId, owner));
+    .where(
+      and(
+        eq(productsTable.userId, owner),
+        sql`lower(trim(${productsTable.name})) <> 'account wallet'`,
+      ),
+    );
   return {
     state: stateSchema.parse(row.data),
     revision: row.revision,
@@ -128,6 +137,7 @@ async function ledger(tx: Tx, w: Workspace) {
   const rows = await tx
     .select({
       record: messageRecordsTable,
+      publicId: a2pRequests.id,
       task: tasksTable.name,
       body: tasksTable.messageContent,
       sender: tasksTable.senderId,
@@ -136,6 +146,7 @@ async function ledger(tx: Tx, w: Workspace) {
     .from(messageRecordsTable)
     .innerJoin(tasksTable, eq(tasksTable.id, messageRecordsTable.taskId))
     .leftJoin(details, eq(details.record, messageRecordsTable.id))
+    .leftJoin(a2pRequests, eq(a2pRequests.task, messageRecordsTable.taskId))
     .where(
       inArray(
         tasksTable.productId,
@@ -143,7 +154,8 @@ async function ledger(tx: Tx, w: Workspace) {
       ),
     )
     .orderBy(desc(messageRecordsTable.id));
-  return rows.map(({ record, task, body, sender, detail }) => ({
+  return rows.map(({ record, publicId, task, body, sender, detail }) => ({
+    publicId,
     ...record,
     task,
     content: body,
@@ -152,6 +164,15 @@ async function ledger(tx: Tx, w: Workspace) {
     estimate: record.cost,
     ...detail,
   }));
+}
+// Never return the supplier's message ID or wholesale price from customer history or snapshots.
+function clientRecord(row: any) {
+  return {
+    ...row,
+    messageId: row.publicId ?? row.attemptId ?? "record-" + row.id,
+    estimate: row.cost,
+    cost: row.sendResult === "delivered" ? row.cost : "0",
+  };
 }
 router.get("/studio", async (req, res) => {
   const actor: User = (req as any).user;
@@ -261,7 +282,7 @@ router.get("/studio", async (req, res) => {
         records:
           admin || permitted(user, "viewDeliveryReports")
             ? (await ledger(tx, w)).map((row) =>
-                admin ? row : { ...row, estimate: row.cost },
+                admin ? row : clientRecord(row),
               )
             : [],
         exportAllowed: admin || permitted(user, "exportReports"),
@@ -300,6 +321,7 @@ async function enqueue(
   flow = "",
   key = c.id,
   integration = false,
+  appId?: string,
 ) {
   check(
     user.status === "active" && permitted(user, "sendSms"),
@@ -320,6 +342,21 @@ async function enqueue(
     result.messages.length === 1 || permitted(user, "sendBulkSms"),
     "Bulk sending disabled",
   );
+  const simulated = c.gateway === "test";
+  const units = result.messages.reduce((sum, m) => sum + m.info.segments, 0);
+  const credit = simulated
+    ? { rate: "0", amount: "0" }
+    : await reserveCredit(tx, user.id, units);
+  if (!credit) {
+    if (integration)
+      throw new A2pError(
+        402,
+        "Insufficient available credit or missing retail rate",
+      );
+    throw new InputError(
+      "Insufficient available credit or missing retail rate",
+    );
+  }
   const [task] = await tx
     .insert(tasksTable)
     .values({
@@ -334,6 +371,7 @@ async function enqueue(
   const targets = result.messages.map((m) => ({
     number: m.recipient,
     known: m.known,
+    segments: m.info.segments,
   }));
   await tx.insert(jobs).values({
     id: key,
@@ -341,7 +379,9 @@ async function enqueue(
     task: task.id,
     due,
     status: "Scheduled",
-    data: { c, targets, flow, integration },
+    unitRate: credit.rate,
+    unallocated: credit.amount,
+    data: { c, targets, flow, integration, appId },
   });
   return task;
 }
@@ -389,8 +429,7 @@ export async function queueA2p(
     const [user] = await tx
       .select()
       .from(usersTable)
-      .where(eq(usersTable.id, owner))
-      .for("update");
+      .where(eq(usersTable.id, owner));
     if (
       !user ||
       user.status !== "active" ||
@@ -431,6 +470,7 @@ export async function queueA2p(
       );
     if (Number(recent.count) >= account.tps)
       throw new A2pError(429, "Submission rate exceeded");
+    const w = await workspace(tx, user);
     const [pending] = await tx
       .select({ count: sql<number>`count(*)` })
       .from(jobs)
@@ -442,23 +482,6 @@ export async function queueA2p(
       );
     if (Number(pending.count) >= 100)
       throw new A2pError(429, "Queue limit reached");
-    if (!sandboxOnly) {
-      // A conservative admission guard, not a cross-channel credit reservation.
-      const [exposure] = await tx
-        .select({
-          amount: sql<string>`coalesce(sum(case when ${messageRecordsTable.sendResult} in ('submitted','unknown') then greatest(${messageRecordsTable.cost},${user.smsRate}::numeric) when ${messageRecordsTable.id} is null and ${jobs.status} in ('Scheduled','Sending','Failed') then ${user.smsRate}::numeric else 0 end),0)`,
-        })
-        .from(a2pRequests)
-        .leftJoin(jobs, eq(jobs.id, a2pRequests.id))
-        .leftJoin(
-          messageRecordsTable,
-          eq(messageRecordsTable.taskId, a2pRequests.task),
-        )
-        .where(eq(a2pRequests.owner, owner));
-      if (Number(user.balance) < Number(exposure.amount) + Number(user.smsRate))
-        throw new A2pError(402, "Insufficient available credit");
-    }
-    const w = await workspace(tx, user);
     if (sender)
       w.gateways = w.gateways.filter(
         (g) => g.id === "test" || g.sender === sender,
@@ -482,7 +505,7 @@ export async function queueA2p(
     if (planned.error) throw new A2pError(422, planned.error);
     if (!w.products.some((p) => p.id === account.product))
       throw new A2pError(422, "Workspace unavailable");
-    const task = await enqueue(tx, user, w, c, new Date(), "", id, true);
+    const task = await enqueue(tx, user, w, c, new Date(), "", id, true, appId);
     await tx.insert(a2pRequests).values({
       id,
       owner,
@@ -584,6 +607,16 @@ router.post("/studio", async (req, res) => {
                 !state.backupTime,
             );
             requireAccess(!state.senders.length);
+            const stillBlocked = new Set(
+              state.contacts
+                .filter((c) => c.consent === "Blocked")
+                .map((c) => c.phone),
+            );
+            requireAccess(
+              w.state.contacts.every(
+                (c) => c.consent !== "Blocked" || stillBlocked.has(c.phone),
+              ),
+            );
             requireAccess(
               permitted(user, "manageAutomation") ||
                 JSON.stringify(state.flows) === JSON.stringify(w.state.flows),
@@ -646,6 +679,11 @@ router.post("/studio", async (req, res) => {
           const g = gatewaySchema.parse(data);
           verifyHost(g);
           const existing = w.saved.find((x) => x.id === g.id);
+          if (g.protocol === "SMPP" && g.smppTls === undefined)
+            g.smppTls =
+              existing && gatewaySchema.parse(existing.data).protocol === "SMPP"
+                ? (gatewaySchema.parse(existing.data).smppTls ?? false)
+                : true;
           const credentials = req.body.credentials;
           if (credentials)
             check(
@@ -660,11 +698,37 @@ router.post("/studio", async (req, res) => {
           check(secret, "Missing credentials");
           if (existing) {
             const previous = gatewaySchema.parse(existing.data);
+            if (
+              credentials ||
+              previous.protocol !== g.protocol ||
+              previous.host !== g.host ||
+              previous.port !== g.port
+            ) {
+              const [pending] = await tx
+                .select({ id: details.record })
+                .from(details)
+                .innerJoin(
+                  messageRecordsTable,
+                  eq(messageRecordsTable.id, details.record),
+                )
+                .where(
+                  and(
+                    eq(details.gateway, g.id),
+                    sql`(${messageRecordsTable.inFlight} or ${messageRecordsTable.sendResult} in ('submitted','unknown'))`,
+                  ),
+                )
+                .limit(1);
+              check(
+                !pending,
+                "This route has outstanding sends. Create a new route and keep this one for receipts.",
+              );
+            }
             check(
               credentials ||
                 (previous.host === g.host &&
                   previous.port === g.port &&
-                  previous.protocol === g.protocol),
+                  previous.protocol === g.protocol &&
+                  Boolean(previous.smppTls) === Boolean(g.smppTls)),
               "Enter credentials again for a different endpoint",
             );
             await tx
@@ -707,6 +771,7 @@ router.post("/studio", async (req, res) => {
             )
             .returning();
           check(changed, "Queue status changed");
+          if (cancel) await releaseUnallocated(tx, changed.id);
           await tx
             .update(tasksTable)
             .set(cancel ? { status: "cancelled" } : { scheduledAt: due })
@@ -773,9 +838,7 @@ router.post("/studio", async (req, res) => {
           );
           if (file.kind === "Snapshot") {
             requireAccess(admin || permitted(user, "viewDeliveryReports"));
-            return admin
-              ? bundle.data
-              : bundle.data.map((row: any) => ({ ...row, estimate: row.cost }));
+            return admin ? bundle.data : bundle.data.map(clientRecord);
           }
           requireAccess(admin);
           if (action === "Download") return file;
@@ -792,6 +855,27 @@ router.post("/studio", async (req, res) => {
           check(
             !pending.length,
             "Pause queued campaigns and wait for active sends first",
+          );
+          const [outstanding] = await tx
+            .select({ id: messageRecordsTable.id })
+            .from(messageRecordsTable)
+            .innerJoin(
+              productsTable,
+              eq(productsTable.id, messageRecordsTable.productId),
+            )
+            .where(
+              and(
+                eq(productsTable.userId, owner),
+                inArray(messageRecordsTable.sendResult, [
+                  "unknown",
+                  "submitted",
+                ]),
+              ),
+            )
+            .limit(1);
+          check(
+            !outstanding,
+            "Resolve pending deliveries before restoring provider routes",
           );
           await archive(tx, owner, "Backup", "Before restore", {
             state,
@@ -848,7 +932,13 @@ router.post("/studio", async (req, res) => {
 });
 
 type Message = ReturnType<typeof plan>["messages"][number];
-async function submit(m: Message, w: Workspace, user: User) {
+async function submit(
+  m: Message,
+  w: Workspace,
+  user: User,
+  attemptId: string,
+  noteRoute: (route: Message["routes"][number]) => Promise<void>,
+) {
   for (const route of m.routes) {
     const { g, sender } = route;
     if (sandboxOnly && g.id !== "test") continue;
@@ -872,6 +962,7 @@ async function submit(m: Message, w: Workspace, user: User) {
       content: m.content,
       senderId: sender,
     };
+    await noteRoute(route);
     if (g.protocol === "HTTPS") {
       const response = await fetch(g.host, {
         method: "POST",
@@ -880,17 +971,23 @@ async function submit(m: Message, w: Workspace, user: User) {
         headers: {
           "Content-Type": "application/json",
           "X-API-Key": credentials.key,
+          "Idempotency-Key": attemptId,
           Authorization: "Bearer " + credentials.password,
         },
         body: JSON.stringify({ ...input, appId: credentials.app }),
       });
       if ([401, 403, 429].includes(response.status)) continue;
       const data = (await response.json()) as { messageId?: string };
-      if (!response.ok || !data.messageId)
+      if (
+        !response.ok ||
+        typeof data.messageId !== "string" ||
+        !data.messageId.trim() ||
+        data.messageId.length > 255
+      )
         throw Error("Unknown provider outcome");
       return {
         route,
-        messageId: String(data.messageId),
+        messageId: data.messageId.trim(),
         status: "submitted" as const,
       };
     }
@@ -909,28 +1006,31 @@ async function submit(m: Message, w: Workspace, user: User) {
               host: g.host,
               port: g.port,
               systemId: credentials.key,
+              smppTls: g.smppTls,
               password: credentials.password,
               appId: credentials.app,
             },
             [input],
           );
-    if (!result) continue;
-    if (result.status === "submitted") return { route, ...result };
     if (
-      !result.error?.startsWith("SMPP submit failed with status") &&
-      !result.error?.startsWith("Laaffic HTTP send failed with status 429")
+      result?.status === "submitted" &&
+      result.messageId &&
+      result.messageId.length <= 255
     )
+      return { route, ...result };
+    if (result?.status !== "failed")
       throw Error("Confirm outcome with provider");
   }
   throw new InputError("No route accepted submission");
 }
 
 async function dispatch(job: typeof jobs.$inferSelect) {
-  const { c, targets, flow, integration } = job.data as {
+  const { c, targets, flow, integration, appId } = job.data as {
     c: Campaign;
-    targets: { number: string; known: boolean }[];
+    targets: { number: string; known: boolean; segments: number }[];
     flow: string;
     integration?: boolean;
+    appId?: string;
   };
   let failed = 0;
   for (const target of targets) {
@@ -947,6 +1047,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
             and(
               eq(a2pAccounts.owner, job.owner),
               eq(a2pAccounts.product, c.product),
+              eq(a2pAccounts.systemId, appId ?? ""),
             ),
           )
       : [];
@@ -977,11 +1078,40 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         : w.gateways,
     );
     const m = result.messages[0];
-    let sendingAt: Date | null = null;
-    let status: "submitted" | "failed" | "simulated" | "unknown" = "failed";
-    let messageId: string = randomUUID(),
+    const attemptId = randomUUID();
+    // Persist an uncertain outcome before any external I/O. No restart replays it.
+    const record = await db.transaction(async (tx) => {
+      const held = await allocateCredit(tx, job.id, target.segments);
+      const [rec] = await tx
+        .insert(messageRecordsTable)
+        .values({
+          taskId: job.task,
+          productId: c.product,
+          recipient: target.number,
+          attemptId,
+          messageId: attemptId,
+          sendResult: "unknown",
+          held,
+          cost: held,
+          segments: target.segments,
+          inFlight: true,
+        })
+        .returning();
+      await tx
+        .insert(details)
+        .values({
+          record: rec.id,
+          content: m?.content ?? c.body,
+          gateway: "",
+          sender: c.sender,
+          estimate: "0",
+        });
+      return rec;
+    });
+    let resultStatus: "unknown" | "submitted" | "failed" | "simulated" =
+      "unknown";
+    let messageId: string = attemptId,
       reason: string | null = null;
-    let route = m?.routes[0];
     try {
       check(
         user.status === "active" &&
@@ -1001,45 +1131,111 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         "Automation paused",
       );
       check(!result.error, result.error);
-      sendingAt = new Date();
-      const sent = await submit(m, w, user);
-      status = sent.status;
-      route = sent.route;
-      messageId = sent.messageId;
+      check(
+        m && m.info.segments === target.segments,
+        "Message segment count changed after scheduling",
+      );
+      check(
+        simulate || Number(record.held) > 0,
+        "Live traffic requires reserved credit",
+      );
+      if (simulate) {
+        resultStatus = "simulated";
+        await db
+          .update(details)
+          .set({ gateway: "test" })
+          .where(eq(details.record, record.id));
+      } else {
+        const sent = await submit(m, w, user, attemptId, async (route) => {
+          await db.transaction(async (tx) => {
+            if (route.g.id !== "account") {
+              const [active] = await tx
+                .select()
+                .from(connections)
+                .where(
+                  and(
+                    eq(connections.id, route.g.id),
+                    eq(connections.owner, job.owner),
+                  ),
+                )
+                .for("share");
+              const old = w.saved.find((s) => s.id === route.g.id);
+              check(
+                active &&
+                  old &&
+                  active.secret === old.secret &&
+                  JSON.stringify(active.data) === JSON.stringify(old.data),
+                "Route changed before submission",
+              );
+            }
+            await tx
+              .update(details)
+              .set({
+                gateway: route.g.id,
+                sender: route.sender,
+                estimate: (route.price * target.segments).toFixed(6),
+              })
+              .where(eq(details.record, record.id));
+            await tx
+              .update(messageRecordsTable)
+              .set({ sendingAt: new Date() })
+              .where(eq(messageRecordsTable.id, record.id));
+          });
+        });
+        resultStatus = sent.status;
+        messageId = sent.messageId;
+      }
     } catch (e) {
       failed++;
-      if (e instanceof InputError) reason = e.message;
-      else {
-        status = "unknown";
+      if (e instanceof InputError) {
+        resultStatus = "failed";
+        reason = e.message;
+      } else {
+        resultStatus = "unknown";
         reason = "Confirm outcome with provider before retrying";
       }
     }
-    await db.transaction(async (tx) => {
-      const [record] = await tx
-        .insert(messageRecordsTable)
-        .values({
-          taskId: job.task,
-          productId: c.product,
-          recipient: target.number,
-          sendResult: status,
-          sendingAt,
-          finishedAt:
-            status === "failed" || status === "simulated" ? new Date() : null,
-          messageId,
-          failReason: reason,
-          cost: status === "submitted" ? user.smsRate : "0",
-        })
-        .returning();
-      await tx.insert(details).values({
-        record: record.id,
-        content: m?.content ?? c.body,
-        gateway: route?.g.id ?? "",
-        sender: route?.sender ?? c.sender,
-        estimate: String(
-          status === "submitted" ? route.price * m.info.segments : 0,
-        ),
+    if (resultStatus === "failed") {
+      await db.transaction(async (tx) => {
+        const settled = await settleRecord(tx, record.id, {
+          outcome: "failed",
+          reason,
+          rejectedBeforeAcceptance: true,
+        });
+        if (settled !== "settled") throw Error("Unable to clear failed hold");
       });
-    });
+    } else if (resultStatus === "simulated" && Number(record.held) > 0) {
+      // Sandbox mode can be enabled after a real, funded job was scheduled.
+      await db.transaction(async (tx) => {
+        await tx
+          .update(usersTable)
+          .set({
+            reservedBalance: sql`${usersTable.reservedBalance}-${record.held}::numeric`,
+          })
+          .where(eq(usersTable.id, job.owner));
+        await tx
+          .update(messageRecordsTable)
+          .set({
+            sendResult: "simulated",
+            inFlight: false,
+            held: "0",
+            cost: "0",
+            finishedAt: new Date(),
+          })
+          .where(eq(messageRecordsTable.id, record.id));
+      });
+    } else {
+      await db
+        .update(messageRecordsTable)
+        .set({
+          messageId,
+          sendResult: resultStatus,
+          inFlight: false,
+          failReason: reason,
+          finishedAt: resultStatus === "simulated" ? new Date() : null,
+        })
+        .where(eq(messageRecordsTable.id, record.id));
+    }
   }
   await refreshTaskCounters([job.task]);
   return failed === targets.length ? "Failed" : "Completed";
@@ -1100,12 +1296,32 @@ async function scheduledEvents() {
       }
     });
 }
+// The startup singleton lock must be held before running this recovery.
+export async function recoverInterruptedJobs() {
+  const stranded = await db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(eq(jobs.status, "Sending"));
+  for (const row of stranded)
+    await db.transaction((tx) => interruptJob(tx, row.id));
+  if (stranded.length)
+    logger.warn(
+      { jobs: stranded.length },
+      "Interrupted sends require provider reconciliation",
+    );
+}
 let working = false;
+let nextMaintenance = 0;
 export async function processQueue() {
   if (working) return;
   working = true;
   try {
-    await scheduledEvents();
+    if (Date.now() >= nextMaintenance) {
+      nextMaintenance = Date.now() + 60000;
+      await scheduledEvents().catch(() =>
+        logger.error("Scheduled automation maintenance failed"),
+      );
+    }
     const [next] = await db
       .select()
       .from(jobs)
@@ -1138,18 +1354,26 @@ export async function processQueue() {
       return claimed;
     });
     if (!job) return;
-    let error: string | null = null;
-    const status = await dispatch(job).catch(() => {
-      error = "Dispatch interrupted. Verify provider records before retrying.";
-      return "Failed";
-    });
-    await db.transaction(async (tx) => {
-      await tx.update(jobs).set({ status, error }).where(eq(jobs.id, job.id));
-      await tx
-        .update(tasksTable)
-        .set({ status: status === "Completed" ? "completed" : "failed" })
-        .where(eq(tasksTable.id, job.task));
-    });
+    try {
+      const status = await dispatch(job);
+      await db.transaction(async (tx) => {
+        await releaseUnallocated(tx, job.id);
+        await tx
+          .update(jobs)
+          .set({ status, error: null })
+          .where(eq(jobs.id, job.id));
+        await tx
+          .update(tasksTable)
+          .set({ status: status === "Completed" ? "completed" : "failed" })
+          .where(eq(tasksTable.id, job.task));
+      });
+    } catch {
+      await db.transaction((tx) => interruptJob(tx, job.id));
+      logger.error(
+        { task: job.task },
+        "Dispatch interrupted. Reconcile uncertain outcomes.",
+      );
+    }
   } catch {
     logger.error(
       "Campaign worker failed. Check database and vault configuration.",
@@ -1176,7 +1400,7 @@ receipts.post("/receipts/:id", async (req, res) => {
     res.sendStatus(403);
     return;
   }
-  const { messageId, status, recipient, body } = req.body;
+  const { messageId, status, recipient, body } = req.body ?? {};
   if (typeof body === "string" && typeof recipient === "string") {
     const number = phone(recipient)?.number;
     const providerId =
@@ -1256,41 +1480,44 @@ receipts.post("/receipts/:id", async (req, res) => {
   }
   if (
     typeof messageId !== "string" ||
+    !messageId.trim() ||
+    messageId.length > 255 ||
     !["delivered", "failed"].includes(status)
   ) {
     res.sendStatus(400);
     return;
   }
-  const [row] = await db
-    .select()
+  const matches = await db
+    .select({ id: messageRecordsTable.id })
     .from(details)
     .innerJoin(messageRecordsTable, eq(details.record, messageRecordsTable.id))
+    .innerJoin(
+      productsTable,
+      eq(productsTable.id, messageRecordsTable.productId),
+    )
     .where(
       and(
         eq(details.gateway, g.id),
+        eq(productsTable.userId, g.owner),
         eq(messageRecordsTable.messageId, messageId),
       ),
-    );
-  if (!row) {
-    res.sendStatus(404);
+    )
+    .limit(2);
+  if (!matches.length) {
+    res.set("Retry-After", "5").sendStatus(503);
     return;
   }
-  const record = row.message_records;
-  await db
-    .update(messageRecordsTable)
-    .set({
-      sendResult: status,
-      finishedAt: new Date(),
-      deliveredAt: status === "delivered" ? new Date() : null,
-    })
-    .where(
-      and(
-        eq(messageRecordsTable.id, record.id),
-        eq(messageRecordsTable.sendResult, "submitted"),
-      ),
-    );
-  await chargeDeliveredRecords([record.id]);
-  await refreshTaskCounters([record.taskId]);
+  if (matches.length !== 1) {
+    res.sendStatus(409);
+    return;
+  }
+  const outcome = await db.transaction((tx) =>
+    settleRecord(tx, matches[0].id, { outcome: status }),
+  );
+  if (!["duplicate", "settled"].includes(outcome)) {
+    res.sendStatus(409);
+    return;
+  }
   res.sendStatus(204);
 });
 router.get("/team-tickets", async (req, res) => {

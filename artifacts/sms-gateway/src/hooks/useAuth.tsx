@@ -21,11 +21,6 @@ interface AuthUser {
   balance: number;
   emailVerified: boolean;
   phoneVerified: boolean;
-  smppHost?: string | null;
-  smppPort?: string | null;
-  smppSystemId?: string | null;
-  smppPassword?: string | null;
-  httpApiKey?: string | null;
   createdAt: string;
 }
 
@@ -106,8 +101,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     cache.clear();
     setToken(null);
     setUser(null);
-    storage.removeItem("sms_token");
-    storage.removeItem("sms_user");
+    for (const store of [sessionStorage, localStorage]) {
+      store.removeItem("sms_token");
+      store.removeItem("sms_user");
+    }
     setAuthTokenGetter(null);
   }
 

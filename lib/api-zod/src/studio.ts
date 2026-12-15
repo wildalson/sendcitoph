@@ -56,6 +56,7 @@ export const gatewaySchema = z.object({
   id: z.uuid(),
   name,
   protocol: z.enum(["Laaffic", "SMPP", "HTTPS"]),
+  smppTls: z.boolean().optional(),
   host: s,
   port: z.coerce.number().int().min(1).max(65535),
   countries,

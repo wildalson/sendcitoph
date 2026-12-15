@@ -1,0 +1,43 @@
+name: B2B release checks
+on:
+  pull_request:
+  push:
+    branches: [sendcitoph-b2b-readiness, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  b2b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: sendcitoph_test
+          POSTGRES_USER: runner
+          POSTGRES_PASSWORD: throwaway-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U runner -d sendcitoph_test"
+          --health-interval 5s --health-timeout 3s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - name: Migrate a disposable database and check concurrent wallet operations
+        env:
+          DATABASE_URL: postgresql://runner:throwaway-ci-only@127.0.0.1:5432/sendcitoph_test
+          SENDCITO_TEST_DB: '1'
+        run: |
+          psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f lib/db/bootstrap.sql -f lib/db/b2b-migration.sql -f lib/db/b2b-migration.sql
+          pnpm --filter @workspace/api-server run test
+      - run: pnpm --filter @workspace/api-server run build
+      - run: PORT=5173 BASE_PATH=/ pnpm --filter @workspace/sms-gateway run build

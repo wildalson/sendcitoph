@@ -1,41 +1,123 @@
-# SendcitoPH deployment and verification
+# Deploy SendcitoPH on Vultr
 
-This branch is a review candidate, not an automatic production deployment. Back up the database and test migrations and integrations in a separate staging environment before changing Vultr. Keep existing upstream provider configuration and secrets.
+Rehearse the release on a separate database and host before switching the live traffic. Start with `ORBIT_SANDBOX_ONLY=true`. Keep your existing upstream credentials and confirm all release checks below before enabling live sends.
 
-## Database and build
+## Build and database
 
-With the application and message worker stopped, apply only pending migrations in order: existing base schema, `lib/db/studio-migration.sql`, `lib/db/a2p-migration.sql`, then `lib/db/client-self-service-migration.sql`. Existing databases that already received the pilot migration need only the last migration. Use `psql -v ON_ERROR_STOP=1` and verify the backup first. Do not rerun older migrations over the new schema. Historical records do not gain fabricated MNCs or timestamps.
+1. Use the repo's Node 24 environment and install the locked dependencies with `pnpm install --frozen-lockfile`.
+2. Run `pnpm run typecheck`, `pnpm --filter @workspace/api-server run build`, and `PORT=5173 BASE_PATH=/ pnpm --filter @workspace/sms-gateway run build`. The API runs from `artifacts/api-server/dist/index.mjs` and loads the installed `smpp` dependency at runtime. Keep the locked runtime dependencies with the release. Nginx serves `artifacts/sms-gateway/dist/public`.
+3. Before changing an existing database, stop the service, take a consistent backup and verify a restore on a separate database. Drain or cancel old scheduled and paused jobs before stopping. Reconcile any interrupted sends with the provider. Review outstanding supplier submissions and fund or reconcile underfunded clients before migration.
+4. Keep one API/worker instance per database. The instance holds a PostgreSQL session advisory lock until its work drains. Connect directly to PostgreSQL or through a pool that preserves sessions. Transaction pooling can't preserve ownership of the lock. Use a separate staging database. Sandbox dispatch can consume jobs by marking them simulated, so configure the intended mode before starting against an existing queue.
 
-Install the locked dependencies with pnpm. Run:
+### Apply the schema
+
+Run from the repo root. Set up the `sendcitoph-stage` PostgreSQL connection service with the staging host, database, role and verified TLS settings when connecting remotely. Use a protected password file for database access. Confirm the target database before applying schema changes.
+
 ```sh
-pnpm install --frozen-lockfile
-pnpm run typecheck
-pnpm --filter @workspace/api-server run build
-PORT=5173 BASE_PATH=/ pnpm --filter @workspace/sms-gateway run build
+PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 -c 'SELECT current_database(), current_user;'
 ```
 
-## HTTPS on Vultr
+For a new empty database, apply the checked-in schema and the B2B migration. The bootstrap already includes the earlier schema changes.
 
-1. Point your domain DNS to the server. Allow TCP 80/443 and SSH from trusted administrator addresses; do not expose API port 8080 or PostgreSQL.
-2. Install Nginx and a supported ACME client such as Certbot. Configure the HTTP server and ACME webroot first, obtain a certificate for the real hostname, then enable the TLS server block in `nginx/orbitsms.conf.example`. Replace all example paths and domains. Validate with `nginx -t` before reloading. Ensure certificate renewal and HTTPS work before enabling HSTS.
-3. Create a dedicated unprivileged service user, copy the built app to the deployment path, and place a populated copy of `api.env.example` at `/etc/orbitsms/api.env` (root-owned, mode 0600). Generate distinct high-entropy secrets (e.g. `openssl rand -hex 32`); never commit them. Retain existing token/credential secrets when upgrading, since replacing them invalidates sessions or API credentials.
-4. Adapt the systemd unit to the actual node binary and paths. Use a single worker process until concurrency has been validated. The API must listen only on loopback behind Nginx; the example proxy replaces untrusted forwarded IP headers.
-5. Google sign-in: configure a Web OAuth client and its authorized JavaScript origin as the exact HTTPS portal origin; set GOOGLE_CLIENT_ID. Linked existing accounts can use Google's verified identity. Existing accounts are not automatically linked by matching email.
-6. Email OTP: verify the sender domain with Resend, set RESEND_API_KEY, ORBIT_EMAIL_FROM and ORBIT_EMAIL_OTP_SECRET. Set ENABLE_PUBLIC_REGISTRATION=true only after successful staging testing. Newly registered clients start with zero balance and sending/API management disabled until an administrator approves them.
-7. HTTP API and TLS SMPP: enable ORBIT_A2P_ENABLED after provider, billing and delivery-receipt staging tests. If needed, provision direct SMPP TLS certificate/key files readable only by the service, set a firewall allowlist, ORBIT_SMPP_HOST and ORBIT_SMPP_PORT. HTTPS and TLS SMPP are distinct protocols; use the configured port, not the web port, for SMPP.
-8. Billing is in PHP; USD record display requires an explicitly maintained ORBIT_USD_PHP_RATE conversion rate. Voice applications are supported as inactive configuration only; no voice or MMS provider is included.
+```sh
+PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 \
+  -f lib/db/bootstrap.sql -f lib/db/b2b-migration.sql
+```
 
-## Acceptance checks before rollout
+For an existing pilot database with the client self-service migration applied, apply only the B2B migration.
 
-- Register using a real inbox; reject invalid, expired and replayed OTP codes. Verify Google login, linking and existing MFA behavior.
-- As an administrator assign HTTP and SMPP applications for two separate test clients; verify client isolation, read-only assigned connections, denied client mutation requests, disabling, rotation and IP whitelist enforcement. Configure each client’s upstream provider route independently; verify supplier credentials are never returned to clients.
-- Verify submit acceptance, final delivery receipt, duplicate request idempotency, and correct per-client PHP ledger and balance. Check CSV against filtered records.
-- Verify direct API access is blocked, HTTPS redirects correctly, TLS certificates renew, and SMPP TLS is accessible only from intended sources.
+```sh
+PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 -f lib/db/b2b-migration.sql
+```
+
+Older installations can apply their missing predecessor migrations in order using the same `psql -f` command. The order is `studio-migration.sql`, `a2p-migration.sql`, then `client-self-service-migration.sql`, all under `lib/db/`. Skip migrations already applied. Never apply the empty-database bootstrap to an existing installation. If the fresh bootstrap succeeds but the B2B migration fails, correct the migration issue and apply only `b2b-migration.sql` again.
+
+### Provision the first administrator
+
+After migrating a new database, choose an operator-specific username and email. With the API still stopped, run the following in Bash and supply the target PostgreSQL connection URL and a unique password from your password manager. Replace the example username and email. The script reads the password from stdin, requires at least 16 characters within bcrypt's 72-byte limit, and exits if an administrator already exists or the setup has already run.
+
+```bash
+set +x
+read -r -s -p 'Target PostgreSQL URL: ' sendcito_database_url
+printf '\n'
+read -r -s -p 'Initial administrator password: ' sendcito_admin_password
+printf '\n'
+printf '%s' "$sendcito_admin_password" |
+  DATABASE_URL="$sendcito_database_url" \
+  SENDCITO_ADMIN_USERNAME=wilson.ops \
+  SENDCITO_ADMIN_EMAIL=operator@example.com \
+  pnpm --filter @workspace/scripts run seed
+unset sendcito_database_url sendcito_admin_password
+```
+
+Sign in and configure MFA before onboarding customers. The script does not insert demo clients or overwrite accounts. Earlier versions documented shared demo passwords. On upgraded databases, change the legacy admin password through a restricted portal before opening public traffic. Suspend the legacy demo client accounts if unused and replace passwords for any retained accounts. Review access history and rotate issued customer credentials if a seeded account may have been accessed. Keep client rows and historical ledgers for reconciliation.
+
+## Configure the Vultr host
+
+1. Point your domain DNS to the instance. Permit inbound TCP 80 and 443. Restrict SSH to administrator addresses, and keep the API and PostgreSQL ports private. For a separate database host, restrict access to the application host and use the database provider's verified TLS setup.
+2. Install Nginx and an ACME client. Make the ACME challenge directory reachable over HTTP, issue the certificate for the real domain, then enable the TLS block in `nginx/orbitsms.conf.example`. Replace the example domain and certificate and release paths. Run `sudo nginx -t` before reloading.
+3. Create an unprivileged service account such as `orbitsms`. Give it read access to the built API and any SMPP certificate files. Use a root-owned `/etc/orbitsms/api.env` with mode 0600 and populate it from `api.env.example`. Set `HOST=127.0.0.1`, `PORT=8080`, and `ALLOWED_ORIGINS` to the exact HTTPS portal origin. Use only the local Nginx proxy for the API.
+4. Use `systemd/orbitsms-api.service.example` as `/etc/systemd/system/orbitsms-api.service`, with the correct Node binary, account and installed paths. Run `sudo systemctl daemon-reload`, `sudo systemctl enable --now orbitsms-api`, and `sudo journalctl -u orbitsms-api -n 100 --no-pager` to check startup.
+5. If the upstream providers use HTTPS or SMPP, set the exact allowed destinations in `ORBIT_GATEWAY_HOSTS`. Laaffic uses its own adapter. Generic HTTPS is compatible with the adapter's JSON and auth contract, so verify the actual supplier request and response. Set the customer retail SMS rate separately from the supplier cost.
+6. Enable `ORBIT_A2P_ENABLED=true` when you are ready for customer HTTP API access. To provision TLS SMPP ingress, configure the optional port and TLS key/cert in the environment file and allow that port only to approved client IP ranges. Keep the SMPP endpoint separate from HTTPS. Test certificate renewal and configure a service restart or reload process for newly issued SMPP files.
+
+### Environment secrets
+
+Generate distinct secrets for new installations with `openssl rand -hex 32`. Keep at least 32 bytes in the effective authentication, vault, enabled A2P, and configured email OTP secrets. The sample placeholders intentionally fail production validation.
+
+**On upgrades, preserve the effective existing values.** `ORBIT_VAULT_KEY` falls back to `AUTH_TOKEN_SECRET` or `SESSION_SECRET`. If the old instance used a fallback, use that same value for the explicit vault key, or retain the fallback. Vault changes prevent decryption of existing provider credentials. Preserve the effective A2P HMAC secret or previously issued API credentials become invalid. Preserve the auth token secret if current sessions need to stay valid.
+
+To rotate the auth token secret, first set explicit `ORBIT_VAULT_KEY` and `ORBIT_A2P_SECRET` values equal to their previous effective values where they relied on that secret. Then set the new auth secret and expect users to sign in again. If an A2P key secret was exposed, replace it and reissue client credentials. If a vault secret was exposed or fails the production validation, migrate its encrypted provider settings, MFA secrets, and backups to a strong key offline, or reprovision those settings and MFA from a trusted environment. Changing the vault-key variable alone does not re-encrypt existing data.
+
+For Google sign-in, set `GOOGLE_CLIENT_ID` and register the exact HTTPS portal origin with Google. Existing clients must link Google's verified identity. For email OTP, verify the sending domain with Resend and set `RESEND_API_KEY`, `ORBIT_EMAIL_FROM`, and `ORBIT_EMAIL_OTP_SECRET`. Leave `ENABLE_PUBLIC_REGISTRATION=false` unless self-registration is intended.
+
+## Verify the release
+
+Run these probes against the local proxy target on Vultr, then repeat through the public HTTPS domain.
+
+```sh
+curl --fail --silent --show-error http://127.0.0.1:8080/api/health/live
+curl --fail --silent --show-error http://127.0.0.1:8080/api/health/ready
+```
+
+- Liveness reports whether HTTP is responding. Readiness also probes PostgreSQL and the B2B schema and returns 503 during drain. The existing `/api/health` endpoint uses readiness behavior. The service also checks the required schema at startup and checks that the configured SMPP listener can bind before reporting readiness.
+- With sandbox enabled, provision HTTP and SMPP credentials as an administrator and test two separate clients. Check tenant isolation, read-only assigned connections, disabling and rotation, IP restrictions, and duplicate requests. Confirm supplier credentials stay server-side.
+- Verify the application's balance reserve, reconcile a submission and final delivery update, check the client ledger, and verify dispatch interruptions stay out of the automatic retry path. Exercise a graceful service restart and inspect pending work before opening live traffic.
+- Confirm your actual provider contract, sender authorization, connection limits and delivery-receipt handling on a staging provider account. Test VPS backups and restore, load, HTTPS redirects, renewals and direct-port firewall rules.
+- Set `ORBIT_SANDBOX_ONLY=false` only after verifying live provider configuration. Start with a limited client pilot and watch failed, uncertain, and delayed messages and available credit.
+
+## Roll back
+
+Keep the prior release artifact and environment file. Stop the worker, switch the application and portal back to a compatible release, verify readiness and provision a fresh backup before expanding traffic. If the previous build can't use the migrated schema, restore only after reviewing new submissions, provider receipts and wallet mutations since the backup. Replay of traffic with uncertain provider outcomes can create duplicate SMS.
+
+When the worker gets a termination signal, it closes ingress, stops scheduling jobs and waits up to 55 seconds for active work. systemd gives it 65 seconds. If this time is exceeded, inspect interrupted dispatches against the supplier's records.
 
 ## Managed reseller configuration
 
-SendcitoPH operates on behalf of customers using your upstream provider contracts. In Admin → Clients → Provider routes, configure the supplier protocol (Laaffic, HTTPS, or SMPP), endpoint, credentials, cost, default sender and priority. For non-Laaffic providers, allow the exact endpoint in ORBIT_GATEWAY_HOSTS. The generic HTTPS adapter currently expects a specific JSON request/response contract; adapt it to each supplier API if needed. Set the customer retail SMS rate separately on the client profile. Keep supplier costs private. When the first dedicated route is configured, the old account-level Laaffic fallback is excluded from new routing, even if the dedicated route is paused. Existing legacy records remain available. Verify staging before making this transition.
+Use Admin → Clients → Provider routes to configure upstream supplier protocol, endpoint, credentials, cost, default sender and priority. A dedicated route replaces the legacy account-level Laaffic fallback for new submissions, even when the dedicated route is paused. Historical records stay available. Use Admin → Client API Provisioning to manage optional client-facing HTTP or TLS SMPP credentials separately. Client API permissions provide read-only connection metadata in the portal.
 
-Client API provisioning is optional and administrator-only. Clients can send from the portal (when allowed), or use an admin-issued HTTP or TLS SMPP application. The client portal provides assigned connection details only, never upstream secrets. Existing API system IDs, environment variable names and database schema are retained for compatibility.
+Billing uses PHP. A USD records display requires `ORBIT_USD_PHP_RATE`. Voice applications remain inactive and MMS is unsupported.
 
-SendcitoPH branding uses an original violet fox/ribbon monogram inspired by the supplied reference, stored at `artifacts/sms-gateway/src/assets/sendcitoph-mark.png`. The white and royal-violet portal theme uses #6D28D9 (primary), #A855F7 (logo highlight), and #F7F5FC (background). The favicon is `artifacts/sms-gateway/public/favicon.png`.
+SendcitoPH branding uses the violet fox monogram in `artifacts/sms-gateway/src/assets/sendcitoph-mark.png`. The portal palette uses #6D28D9, #A855F7 and #F7F5FC. The favicon is `artifacts/sms-gateway/public/favicon.png`.
+
+## Prepaid billing and recovery
+
+Use PHP per segment for the client and supplier rates. Use UTC for the API and PostgreSQL session timezone. Reports group business days in Asia/Manila. Confirm a supplier's actual currency, segmentation and billing event before quoting clients. The dashboard shows estimated margin for matched delivered traffic only. Failed or uncertain sends can still appear on a supplier invoice. Enter supplier rates in PHP when configuring routes. Missing rates and legacy account routes are excluded from that estimate.
+
+- A live job reserves its entire expected segment count at the current client rate. Later price changes affect new jobs. A paused job retains its reservation. Cancellation releases unsent funds. A sandbox job costs zero.
+- Confirmed delivery posts a single debit per message and releases the hold. A failed delivery releases its hold. Admin deductions cannot spend held funds. Retry a lost HTTP submission response with the original idempotency key. Never retry an ambiguous supplier response as a new submission.
+- In Admin → Reconciliation, review uncertain attempts immediately and submitted messages still pending after 24 hours. Check the supplier's logs using route, time, recipient and reference. Only settle when the supplier confirms the final outcome. Enter the external reference without credentials or message content. The decision, debit or release and audit event commit together. Existing unfunded legacy messages require separate ledger review.
+- Polling looks back seven days for eligible SMPP and Laaffic submissions. HTTPS providers should retry early callbacks that return 503 using the same provider message ID. A conflicting or ambiguous callback receives 409. Investigate it before taking action. Keep old routes available for receipts when changing accounts.
+- Each day, compare upstream invoices with client charges, held credit and unresolved attempts. Investigate unmatched historical charges and old records with no associated ledger entry. The migration links unique historical matches and never charges legacy deliveries again.
+- Rotate any older plaintext credentials in legacy channels before live use. New channel writes are encrypted. Move legacy account-level supplier connections to dedicated provider routes and retire their old credentials only after all pending submissions are settled. Google-only users need an administrator-provisioned password before using settings that require the current password.
+
+## Release checks
+
+Run `pnpm --filter @workspace/api-server run test` for the isolated suite. For concurrent wallet tests, use a new, disposable PostgreSQL database named `sendcitoph_test` with no customer data. Set `DATABASE_URL` to that database only. Never use the production connection for these tests.
+
+```sh
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f lib/db/bootstrap.sql -f lib/db/b2b-migration.sql -f lib/db/b2b-migration.sql
+SENDCITO_TEST_DB=1 pnpm --filter @workspace/api-server run test
+```
+
+The repeat migration checks safe reapplication. The suite verifies duplicate receipts, concurrent overspend, atomic rollback, reservation release and recovery. A passing test run still requires a real staging bind, controlled receipt and load tests, TLS renewal checks and a restore rehearsal. Dispatch is serial. Measure sustained throughput and queue delay at the intended pilot load before accepting customer traffic.

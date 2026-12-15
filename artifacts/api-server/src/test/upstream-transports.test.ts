@@ -1,0 +1,228 @@
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  fetchLaafficReports,
+  sendMessagesOverLaafficHttp,
+} from "../lib/laaffic-reports";
+import {
+  queryMessagesOverSmpp,
+  sendMessagesOverSmpp,
+} from "../lib/smpp-client";
+
+const smpp = vi.hoisted(() => ({ connect: vi.fn() }));
+vi.mock("node:module", () => ({ createRequire: () => () => smpp }));
+
+const recipient = "639171234567";
+const message = { recipient, content: "Test alert", senderId: "Example" };
+const laafficCredentials = { appId: "app", apiKey: "key", apiSecret: "secret" };
+const smppCredentials = {
+  host: "smpp.example.test",
+  port: 3550,
+  systemId: "id",
+  password: "secret",
+};
+
+function smppSession() {
+  return Object.assign(new EventEmitter(), {
+    bind_transceiver: vi.fn(),
+    submit_sm: vi.fn(),
+    query_sm: vi.fn(),
+    destroy: vi.fn(),
+  });
+}
+
+afterEach(() => {
+  vi.resetAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("upstream SMPP", () => {
+  it("waits for a certificate-verified handshake before sending a bind", async () => {
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    session.bind_transceiver.mockImplementation((_options, response) =>
+      response({ command_status: 0 }),
+    );
+    session.submit_sm.mockImplementation((_options, response) =>
+      response({ command_status: 0, message_id: "provider-id" }),
+    );
+
+    const result = sendMessagesOverSmpp({ ...smppCredentials, smppTls: true }, [
+      message,
+    ]);
+    expect(smpp.connect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tls: true,
+        servername: smppCredentials.host,
+        rejectUnauthorized: true,
+        minVersion: "TLSv1.2",
+      }),
+    );
+    session.emit("connect");
+    await Promise.resolve();
+    expect(session.bind_transceiver).not.toHaveBeenCalled();
+
+    session.emit("secureConnect");
+    await expect(result).resolves.toEqual([
+      { recipient, status: "submitted", messageId: "provider-id" },
+    ]);
+    expect(session.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a missing submit reply unknown and destroys the old session", async () => {
+    vi.useFakeTimers();
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    session.bind_transceiver.mockImplementation((_options, response) =>
+      response({ command_status: 0 }),
+    );
+
+    const result = sendMessagesOverSmpp(smppCredentials, [message]);
+    session.emit("connect");
+    await vi.advanceTimersByTimeAsync(15_000);
+    await expect(result).resolves.toMatchObject([
+      { status: "unknown", messageId: "" },
+    ]);
+    expect(session.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a TLS handshake within a deadline even after TCP connects", async () => {
+    vi.useFakeTimers();
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    const result = sendMessagesOverSmpp({ ...smppCredentials, smppTls: true }, [
+      message,
+    ]);
+    session.emit("connect");
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(result).resolves.toMatchObject([
+      { status: "failed", messageId: "" },
+    ]);
+    expect(session.bind_transceiver).not.toHaveBeenCalled();
+    expect(session.destroy).toHaveBeenCalledOnce();
+  });
+
+  it("does not submit multipart text even on a directly called adapter", async () => {
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    session.bind_transceiver.mockImplementation((_options, response) =>
+      response({ command_status: 0 }),
+    );
+
+    const result = sendMessagesOverSmpp(smppCredentials, [
+      { ...message, content: "a".repeat(161) },
+    ]);
+    session.emit("connect");
+    await expect(result).resolves.toMatchObject([{ status: "failed" }]);
+    expect(session.submit_sm).not.toHaveBeenCalled();
+  });
+
+  it("ignores a receipt that names a different provider message", async () => {
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    session.bind_transceiver.mockImplementation((_options, response) =>
+      response({ command_status: 0 }),
+    );
+    session.query_sm.mockImplementation((_options, response) =>
+      response({
+        command_status: 0,
+        message_id: "different-id",
+        message_state: 2,
+      }),
+    );
+
+    const result = queryMessagesOverSmpp(smppCredentials, [
+      { messageId: "provider-id", senderId: message.senderId },
+    ]);
+    session.emit("connect");
+    await expect(result).resolves.toEqual(new Map());
+  });
+});
+
+describe("Laaffic HTTP", () => {
+  it("distinguishes explicit throttling from a gateway error and an abort", async () => {
+    const fetchStub = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(new Response(null, { status: 502 }))
+      .mockRejectedValueOnce(new DOMException("Timed out", "TimeoutError"));
+    vi.stubGlobal("fetch", fetchStub);
+
+    const result = await sendMessagesOverLaafficHttp(laafficCredentials, [
+      message,
+      message,
+      message,
+    ]);
+    expect(result.map(({ status }) => status)).toEqual([
+      "failed",
+      "unknown",
+      "unknown",
+    ]);
+    expect(fetchStub).toHaveBeenLastCalledWith(
+      expect.any(URL),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      }),
+    );
+  });
+
+  it("preserves distinct content and only reports successful submission when the provider supplies an ID", async () => {
+    const fetchStub = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          status: 0,
+          array: [{ number: "+" + recipient, msgId: 42 }],
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ status: "0", array: [{ number: recipient }] }),
+      );
+    vi.stubGlobal("fetch", fetchStub);
+
+    const result = await sendMessagesOverLaafficHttp(laafficCredentials, [
+      message,
+      { ...message, content: "Second message" },
+    ]);
+    expect(result.map(({ status, messageId }) => [status, messageId])).toEqual([
+      ["submitted", "42"],
+      ["unknown", ""],
+    ]);
+    expect(JSON.parse(fetchStub.mock.calls[1][1].body).content).toBe(
+      "Second message",
+    );
+  });
+
+  it("discards provider reports outside the current request or with an unexpected status", async () => {
+    const fetchStub = vi.fn().mockResolvedValue(
+      Response.json({
+        status: 0,
+        array: [
+          { msgId: "expected-id", status: 0, receiveTime: "invalid-date" },
+          { msgId: "unexpected-status", status: "INGESTION_IN_PROGRESS" },
+          { msgId: "other-account-id", status: 0 },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchStub);
+
+    const reports = await fetchLaafficReports(laafficCredentials, [
+      "expected-id",
+      "unexpected-status",
+    ]);
+    expect(Array.from(reports.keys())).toEqual(["expected-id"]);
+    expect(reports.get("expected-id")).toMatchObject({
+      sendResult: "delivered",
+      deliveredAt: null,
+    });
+    expect(fetchStub).toHaveBeenCalledWith(
+      expect.any(URL),
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        redirect: "error",
+      }),
+    );
+  });
+});

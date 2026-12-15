@@ -2,6 +2,7 @@ import {
   pgTable,
   serial,
   integer,
+  boolean,
   text,
   numeric,
   timestamp,
@@ -35,6 +36,13 @@ export const messageRecordsTable = pgTable(
     operator: text("operator"),
     mnc: text("mnc"),
     deliveryLatency: integer("delivery_latency"),
+    attemptId: text("attempt_id").unique(),
+    inFlight: boolean("in_flight").notNull().default(false),
+    held: numeric("held", { precision: 18, scale: 6 }).notNull().default("0"),
+    segments: integer("segments").notNull().default(1),
+    nextPollAt: timestamp("next_poll_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
     cost: numeric("cost", { precision: 18, scale: 6 })
       .notNull()
       .default("0.250000"),
@@ -42,6 +50,8 @@ export const messageRecordsTable = pgTable(
     createdAt: timestamp("created_at").notNull().defaultNow(),
   },
   (t) => [
+    index("records_due_poll").on(t.sendResult, t.nextPollAt, t.id),
+    index("records_provider_id").on(t.messageId),
     index("idx_message_records_product_id").on(t.productId),
     index("idx_message_records_task_id").on(t.taskId),
     index("idx_message_records_send_result").on(t.sendResult),

@@ -10,9 +10,11 @@ EnvironmentFile=/etc/orbitsms/api.env
 ExecStart=/usr/bin/node --enable-source-maps dist/index.mjs
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=65s
+KillMode=mixed
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=full
+ProtectSystem=strict
 ProtectHome=true
 UMask=0077
 [Install]

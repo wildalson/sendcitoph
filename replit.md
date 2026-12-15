@@ -13,9 +13,7 @@ A full-stack SMS Gateway management platform for the Philippines (Chinese SMS ag
 - Required env: `DATABASE_URL` — Postgres connection string
 - Health check: `GET /api/health`
 
-Demo credentials:
-- Clients: `demo1`–`demo5` / `123456`
-- Super Admin: `admin` / `admin123`
+Use the one-time administrator setup in [the deployment runbook](deploy/README.md) after applying the database schema. Earlier seeded accounts may still exist on upgraded databases and require a password change or suspension before public access.
 
 ## Stack
 
@@ -59,7 +57,7 @@ Demo credentials:
 
 ## Product
 
-- Login/Register with demo seeded data; role-based redirect (admin → /admin, client → /)
+- Login and optional registration with role-based redirects (admin → /admin, client → /)
 - Dashboard with stats cards and traffic line chart per workspace (no fake verified badges)
 - Workspace page: create/view/delete workspaces (SPID-based)
 - SMS Tasks: list with "All Workspaces" filter, create, view detail with per-recipient delivery records
@@ -77,7 +75,7 @@ Demo credentials:
   - Balance Adjustment: add or deduct ₱ balance per client
   - Permission Settings: per-client toggles
   - SMS Logs: all delivery records with CSV export
-  - System Settings: currency, default SMS rate, etc.
+  - Platform settings show active deployment modes. Client pricing is configured per SMS segment.
 
 ## User preferences
 

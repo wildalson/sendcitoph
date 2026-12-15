@@ -9,70 +9,11 @@ import {
   details,
   tasksTable,
   productsTable,
-  usersTable,
 } from "@workspace/db";
-import { eq, and, gte, lte, lt, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, gte, lte, lt, desc, sql } from "drizzle-orm";
 import { ListRecordsQueryParams } from "@workspace/api-zod";
 import { detectPhilippineOperator, PREFIX_OPERATOR } from "../lib/ph-operators";
-import { fetchLaafficReports } from "../lib/laaffic-reports";
-import {
-  chargeDeliveredRecords,
-  refreshTaskCounters,
-} from "../lib/delivery-charging";
-
 const router = Router();
-
-async function refreshLaafficReportsForRecords(
-  records: Array<{
-    accountRoute?: boolean;
-    record: typeof messageRecordsTable.$inferSelect;
-    appId: string | null;
-    apiKey: string | null;
-    apiSecret: string | null;
-  }>,
-) {
-  const candidates = records.filter(
-    (r) => r.accountRoute && r.record.sendResult === "submitted",
-  );
-  if (candidates.length === 0) return;
-
-  const first = candidates[0];
-  if (!first?.appId || !first.apiKey || !first.apiSecret) return;
-
-  const reports = await fetchLaafficReports(
-    {
-      appId: first.appId,
-      apiKey: first.apiKey,
-      apiSecret: first.apiSecret,
-    },
-    candidates.map((r) => r.record.messageId),
-  );
-
-  for (const candidate of candidates) {
-    const report = reports.get(candidate.record.messageId);
-    if (!report) continue;
-    await db
-      .update(messageRecordsTable)
-      .set({
-        sendResult: report.sendResult,
-        deliveredAt: report.deliveredAt,
-        failReason: report.failReason,
-      })
-      .where(eq(messageRecordsTable.id, candidate.record.id));
-  }
-
-  await chargeDeliveredRecords(
-    candidates
-      .filter(
-        (candidate) =>
-          reports.get(candidate.record.messageId)?.sendResult === "delivered",
-      )
-      .map((candidate) => candidate.record.id),
-  );
-  await refreshTaskCounters(
-    candidates.map((candidate) => candidate.record.taskId),
-  );
-}
 
 // Enterprise records: one filtered query definition for list, totals, and CSV.
 router.get("/records/management", async (req, res) => {
@@ -89,7 +30,11 @@ router.get("/records/management", async (req, res) => {
     if (!v) return null;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw Error("Invalid date");
     const d = new Date(v + "T00:00:00+08:00");
-    if (!Number.isFinite(d.getTime())) throw Error("Invalid date");
+    if (
+      !Number.isFinite(d.getTime()) ||
+      new Date(d.getTime() + 28800000).toISOString().slice(0, 10) !== v
+    )
+      throw Error("Invalid date");
     return d;
   };
   try {
@@ -113,8 +58,8 @@ router.get("/records/management", async (req, res) => {
     const source = sql<string>`coalesce(${a2pRequests.protocol},'PORTAL')`;
     const appName = sql<string>`coalesce(${a2pAccounts.name},${productsTable.name},'Unknown')`;
     const productType = sql<string>`coalesce(${a2pAccounts.productType},'SMS')`;
-    const cost = sql<string>`coalesce((select sum(b.amount) from ${billingRecordsTable} b where b.task_id=${messageRecordsTable.taskId} and b.description='Delivered SMS: '||${messageRecordsTable.messageId}),0)`;
-    const billed = sql<number>`coalesce((select sum(b.message_count) from ${billingRecordsTable} b where b.task_id=${messageRecordsTable.taskId} and b.description='Delivered SMS: '||${messageRecordsTable.messageId}),0)`;
+    const cost = sql<string>`coalesce((select sum(b.amount) from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0)`;
+    const billed = sql<number>`coalesce((select sum(b.message_count) from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0)`;
     const conditions = [];
     if (user.role !== "admin")
       conditions.push(eq(productsTable.userId, user.id));
@@ -134,7 +79,14 @@ router.get("/records/management", async (req, res) => {
           ? sql`${messageRecordsTable.mnc} is null`
           : eq(messageRecordsTable.mnc, value("mnc")),
       );
-    if (value("result"))
+    if (value("result") === "processing")
+      conditions.push(eq(messageRecordsTable.inFlight, true));
+    else if (value("result") === "unknown")
+      conditions.push(
+        eq(messageRecordsTable.sendResult, "unknown"),
+        eq(messageRecordsTable.inFlight, false),
+      );
+    else if (value("result"))
       conditions.push(
         eq(
           messageRecordsTable.sendResult,
@@ -157,7 +109,7 @@ router.get("/records/management", async (req, res) => {
           created,
           content: sql<string>`coalesce(${details.content},${tasksTable.messageContent})`,
           sender: sql<string>`coalesce(${details.sender},${tasksTable.senderId})`,
-          messageId: sql<string>`coalesce(${a2pRequests.id},${messageRecordsTable.messageId})`,
+          messageId: sql<string>`coalesce(${a2pRequests.id},${messageRecordsTable.attemptId},'record-'||${messageRecordsTable.id}::text)`,
           cost,
           billed,
         })
@@ -187,11 +139,9 @@ router.get("/records/management", async (req, res) => {
       return;
     }
     if (exportCsv && total > 10000) {
-      res
-        .status(422)
-        .json({
-          error: "Narrow filters to 10,000 records or fewer for export",
-        });
+      res.status(422).json({
+        error: "Narrow filters to 10,000 records or fewer for export",
+      });
       return;
     }
     const page = Math.max(
@@ -213,7 +163,7 @@ router.get("/records/management", async (req, res) => {
       operator: r.operator,
       mnc: r.record.mnc,
       recipient: r.record.recipient,
-      result: r.record.sendResult,
+      result: r.record.inFlight ? "processing" : r.record.sendResult,
       cost: Number(r.cost) * multiplier,
       createdTime: r.created,
       sendingTime: r.record.sendingAt,
@@ -221,7 +171,8 @@ router.get("/records/management", async (req, res) => {
       senderId: r.sender,
       messageId: r.messageId,
       billedNumber: Number(r.billed),
-      status: r.record.sendResult,
+      status: r.record.inFlight ? "processing" : r.record.sendResult,
+      held: r.record.held,
       finishingTime: r.record.finishedAt ?? r.record.deliveredAt,
       source: r.source,
       type: r.productType,
@@ -246,7 +197,8 @@ router.get("/records/management", async (req, res) => {
       ];
       const cell = (x: unknown) => {
         let s = x instanceof Date ? x.toISOString() : String(x ?? "");
-        if (typeof x === "string" && /^[=+@\-\t\r]/.test(s)) s = "'" + s;
+        if (typeof x === "string" && /^(?:[\t\r\n]|\s*[=+@-])/.test(s))
+          s = "'" + s;
         return '"' + s.replace(/"/g, '""') + '"';
       };
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -306,14 +258,12 @@ router.get("/records/management", async (req, res) => {
       },
     });
   } catch (e) {
-    res
-      .status(400)
-      .json({
-        error:
-          e instanceof Error && e.message === "Invalid date"
-            ? e.message
-            : "Unable to load message records",
-      });
+    res.status(400).json({
+      error:
+        e instanceof Error && e.message === "Invalid date"
+          ? e.message
+          : "Unable to load message records",
+    });
   }
 });
 
@@ -328,8 +278,11 @@ router.get("/records", async (req, res) => {
     return;
   }
   const params = parsed.data;
-  const page = params.page ?? 1;
-  const pageSize = params.pageSize ?? 20;
+  const page = Math.min(1000000, Math.max(1, Math.floor(params.page ?? 1)));
+  const pageSize = Math.min(
+    200,
+    Math.max(1, Math.floor(params.pageSize ?? 20)),
+  );
 
   const conditions = [];
   const user = (req as any).user;
@@ -362,15 +315,13 @@ router.get("/records", async (req, res) => {
 
   const records = await db
     .select({
-      accountRoute: sql<boolean>`not exists (select 1 from dispatch_details d where d.record=${messageRecordsTable.id} and d.gateway<>'account')`,
       record: messageRecordsTable,
       taskName: tasksTable.name,
       messageContent: sql<string>`coalesce(${details.content}, ${tasksTable.messageContent})`,
       senderId: sql<string>`coalesce(${details.sender}, ${tasksTable.senderId})`,
       productName: productsTable.name,
-      appId: usersTable.httpApiKey,
-      apiKey: usersTable.smppSystemId,
-      apiSecret: usersTable.smppPassword,
+      amount: billingRecordsTable.amount,
+      publicId: a2pRequests.id,
     })
     .from(messageRecordsTable)
     .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
@@ -379,40 +330,15 @@ router.get("/records", async (req, res) => {
       productsTable,
       eq(messageRecordsTable.productId, productsTable.id),
     )
-    .leftJoin(usersTable, eq(productsTable.userId, usersTable.id))
+    .leftJoin(
+      billingRecordsTable,
+      eq(billingRecordsTable.messageRecordId, messageRecordsTable.id),
+    )
+    .leftJoin(a2pRequests, eq(a2pRequests.task, messageRecordsTable.taskId))
     .where(whereClause)
     .orderBy(desc(messageRecordsTable.createdAt))
     .limit(pageSize)
     .offset((page - 1) * pageSize);
-
-  await refreshLaafficReportsForRecords(records);
-
-  const refreshedRecords =
-    records.length > 0
-      ? await db
-          .select({
-            accountRoute: sql<boolean>`not exists (select 1 from dispatch_details d where d.record=${messageRecordsTable.id} and d.gateway<>'account')`,
-            record: messageRecordsTable,
-            taskName: tasksTable.name,
-            messageContent: sql<string>`coalesce(${details.content}, ${tasksTable.messageContent})`,
-            senderId: sql<string>`coalesce(${details.sender}, ${tasksTable.senderId})`,
-            productName: productsTable.name,
-          })
-          .from(messageRecordsTable)
-          .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
-          .leftJoin(details, eq(details.record, messageRecordsTable.id))
-          .leftJoin(
-            productsTable,
-            eq(messageRecordsTable.productId, productsTable.id),
-          )
-          .where(
-            inArray(
-              messageRecordsTable.id,
-              records.map((r) => r.record.id),
-            ),
-          )
-          .orderBy(desc(messageRecordsTable.createdAt))
-      : [];
 
   const totalRows = await db
     .select({ count: sql<number>`count(*)` })
@@ -424,12 +350,12 @@ router.get("/records", async (req, res) => {
     .where(whereClause);
 
   res.json({
-    data: refreshedRecords.map((r) => ({
+    data: records.map((r) => ({
       id: r.record.id,
       taskId: r.record.taskId,
       taskName: r.taskName ?? "",
       messageContent: r.messageContent ?? "",
-      senderId: r.senderId || "Laaffic default",
+      senderId: r.senderId || "Default sender",
       productId: r.record.productId,
       productName: r.productName ?? "",
       operator: detectPhilippineOperator(r.record.recipient),
@@ -438,8 +364,8 @@ router.get("/records", async (req, res) => {
       failReason: r.record.failReason,
       deliveredAt: r.record.deliveredAt,
       deliveryLatency: r.record.deliveryLatency,
-      cost: Number(r.record.cost),
-      messageId: r.record.messageId,
+      cost: Number(r.amount ?? 0),
+      messageId: r.publicId ?? r.record.attemptId ?? "record-" + r.record.id,
       createdAt: r.record.createdAt,
     })),
     total: Number(totalRows[0]?.count ?? 0),
@@ -454,36 +380,36 @@ router.get("/records/stats", async (req, res) => {
     return;
   }
   const user = (req as any).user;
-  const allRecords = await db
+  const [stats] = await db
     .select({
-      accountRoute: sql<boolean>`not exists (select 1 from dispatch_details d where d.record=${messageRecordsTable.id} and d.gateway<>'account')`,
-      record: messageRecordsTable,
+      sent: sql<number>`count(*)::integer`,
+      delivered: sql<number>`count(*) filter(where ${messageRecordsTable.sendResult}='delivered')::integer`,
+      failed: sql<number>`count(*) filter(where ${messageRecordsTable.sendResult}='failed')::integer`,
+      amount: sql<string>`coalesce(sum(${billingRecordsTable.amount}),0)`,
+      latency: sql<number>`coalesce(round(avg(${messageRecordsTable.deliveryLatency})),0)::integer`,
     })
     .from(messageRecordsTable)
-    .leftJoin(
+    .innerJoin(
       productsTable,
       eq(messageRecordsTable.productId, productsTable.id),
     )
+    .leftJoin(
+      billingRecordsTable,
+      eq(billingRecordsTable.messageRecordId, messageRecordsTable.id),
+    )
     .where(
-      user.role === "admin" ? undefined : eq(productsTable.userId, user.id),
+      and(
+        sql`${messageRecordsTable.sendResult}<>'simulated'`,
+        user.role === "admin" ? undefined : eq(productsTable.userId, user.id),
+      ),
     );
-  const rows = allRecords.map((r) => r.record);
-  const totalSent = rows.length;
-  const totalDelivered = rows.filter(
-    (r) => r.sendResult === "delivered",
-  ).length;
-  const totalFailed = rows.filter((r) => r.sendResult === "failed").length;
-  const totalCost = rows
-    .filter((r) => r.sendResult === "delivered")
-    .reduce((sum, r) => sum + Number(r.cost), 0);
-  const latencies = rows
-    .filter((r) => r.deliveryLatency != null)
-    .map((r) => r.deliveryLatency!);
-  const avgLatencyMs =
-    latencies.length > 0
-      ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
-      : 0;
-
+  const {
+    sent: totalSent,
+    delivered: totalDelivered,
+    failed: totalFailed,
+    latency: avgLatencyMs,
+  } = stats;
+  const totalCost = Number(stats.amount);
   res.json({
     totalSent,
     totalDelivered,

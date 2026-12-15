@@ -1,5 +1,6 @@
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
+import { type Socket } from "node:net";
 import { and, eq, isNull, inArray, gt } from "drizzle-orm";
 import { a2pRequests, db, messageRecordsTable, details } from "@workspace/db";
 import {
@@ -24,9 +25,10 @@ const state = (status: string) =>
 const date = (d: Date) => d.toISOString().replace(/[-:T]/g, "").slice(2, 12);
 
 // The listener is opt-in, TLS-only, and requires static client IP allowlisting.
-export function startSmppServer() {
+export async function startSmppServer(onError: (error: Error) => void) {
   const port = Number(process.env.ORBIT_SMPP_PORT);
-  if (!integrationEnabled() || !process.env.ORBIT_SMPP_PORT) return () => {};
+  if (!integrationEnabled() || !process.env.ORBIT_SMPP_PORT)
+    return async () => {};
   if (
     !Number.isInteger(port) ||
     port < 1 ||
@@ -36,6 +38,20 @@ export function startSmppServer() {
   )
     throw new Error("SMPP requires a valid port and TLS certificate/key");
   const owners = new Set<string>();
+  const sockets = new Set<Socket>();
+  const pending = new Set<Promise<void>>();
+  let stopping = false;
+  function track(operation: () => Promise<void>) {
+    const work = operation();
+    pending.add(work);
+    void work.then(
+      () => pending.delete(work),
+      () => {
+        pending.delete(work);
+        logger.error("SMPP session operation failed");
+      },
+    );
+  }
   const server = smpp.createServer(
     {
       key: readFileSync(process.env.ORBIT_SMPP_TLS_KEY),
@@ -53,7 +69,7 @@ export function startSmppServer() {
         closed = false;
       const ip = String(session.remoteAddress ?? "");
       session.on("error", () => session.close());
-      if (server.sessions.length > 100) {
+      if (stopping || server.sessions.length > 100) {
         session.close();
         return;
       }
@@ -80,7 +96,7 @@ export function startSmppServer() {
         if (!bound) throw new A2pError(401, "Bind required");
         return authorizeIntegrationHash(bound.systemId, bound.hash, "SMPP", ip);
       };
-      const timer = setInterval(async () => {
+      const pollReceipts = async () => {
         if (!bound || !receiver || polling || closed) return;
         polling = true;
         try {
@@ -164,8 +180,12 @@ export function startSmppServer() {
         } finally {
           polling = false;
         }
+      };
+      const timer = setInterval(() => {
+        if (!stopping && bound && receiver && !polling && !closed)
+          track(pollReceipts);
       }, 3000);
-      session.on("pdu", async (pdu: any) => {
+      const handleRequest = async (pdu: any) => {
         if (pdu.isResponse()) return;
         if (pdu.command === "unbind") {
           answer(pdu);
@@ -174,6 +194,10 @@ export function startSmppServer() {
         }
         if (pdu.command === "enquire_link") {
           answer(pdu, bound ? 0 : smpp.ESME_RINVBNDSTS);
+          return;
+        }
+        if (stopping) {
+          answer(pdu, smpp.ESME_RSYSERR);
           return;
         }
         if (busy) {
@@ -286,17 +310,34 @@ export function startSmppServer() {
         } finally {
           busy = false;
         }
-      });
+      };
+      session.on("pdu", (pdu: any) => track(() => handleRequest(pdu)));
     },
   );
-  server.on("error", () =>
-    logger.error("SMPP listener failed; check TLS and port configuration"),
-  );
-  server.listen(port, process.env.ORBIT_SMPP_HOST || "127.0.0.1", () =>
-    logger.info({ port }, "TLS SMPP listener ready"),
-  );
-  return () => {
+  server.on("connection", (socket: Socket) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, process.env.ORBIT_SMPP_HOST || "127.0.0.1", () => {
+      server.off("error", reject);
+      server.on("error", onError);
+      resolve();
+    });
+  });
+  logger.info({ port }, "TLS SMPP listener ready");
+  return async () => {
+    stopping = true;
+    const closed = new Promise<void>((resolve) => server.close(resolve));
+    await Promise.allSettled(pending);
     for (const session of [...server.sessions]) session.close();
-    server.close();
+    // Give authenticated sessions time to flush responses while still closing
+    // sockets that never completed the TLS handshake.
+    const disconnectTimer = setTimeout(() => {
+      for (const socket of sockets) socket.destroy();
+    }, 4_000);
+    await closed;
+    clearTimeout(disconnectTimer);
   };
 }

@@ -107,15 +107,16 @@ export async function messageStatus(owner: number, id: string, appId: string) {
       ),
     );
   if (!row) throw new A2pError(404, "Message not found");
-  const status =
-    row.record?.sendResult ??
-    (row.job?.status === "Failed"
-      ? "unknown"
-      : row.job?.status === "Cancelled"
-        ? "failed"
-        : row.job?.status === "Sending"
-          ? "processing"
-          : "queued");
+  const status = row.record?.inFlight
+    ? "processing"
+    : (row.record?.sendResult ??
+      (row.job?.status === "Failed"
+        ? "unknown"
+        : row.job?.status === "Cancelled"
+          ? "failed"
+          : row.job?.status === "Sending"
+            ? "processing"
+            : "queued"));
   return {
     messageId: id,
     status,
@@ -215,6 +216,7 @@ function fields(body: any) {
   if (
     typeof name !== "string" ||
     !name.trim() ||
+    name.trim().toLowerCase() === "account wallet" ||
     name.length > 80 ||
     !["HTTP", "SMPP", "BOTH"].includes(accountType) ||
     !["SMS", "VOICE"].includes(productType) ||

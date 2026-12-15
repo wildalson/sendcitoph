@@ -1,7 +1,7 @@
-import { createRequire } from "module";
-
-const require = createRequire(import.meta.url);
-const smpp = require("smpp") as any;
+import type { EventEmitter } from "node:events";
+import { createRequire } from "node:module";
+import { isIP } from "node:net";
+import { measure } from "@workspace/api-zod/studio";
 
 type SmppCredentials = {
   host: string;
@@ -9,6 +9,7 @@ type SmppCredentials = {
   systemId: string;
   password: string;
   appId?: string | null;
+  smppTls?: boolean;
 };
 
 type SubmitMessageInput = {
@@ -24,7 +25,7 @@ type QueryMessageInput = {
 
 type SubmitMessageResult = {
   recipient: string;
-  status: "submitted" | "failed";
+  status: "submitted" | "failed" | "unknown";
   messageId: string;
   error?: string;
 };
@@ -34,143 +35,224 @@ export type QueryMessageResult = {
   sendResult: "submitted" | "delivered" | "failed";
   deliveredAt: Date | null;
   failReason: string | null;
-  messageState: number | null;
+  messageState: number;
 };
 
-const SMPP_TIMEOUT_MS = 15_000;
+type SmppResponse = {
+  command_status?: number;
+  message_id?: string;
+  message_state?: number;
+  final_date?: string | Date;
+};
 
-function runWithTimeout<T>(promise: Promise<T>, message: string): Promise<T> {
-  let timeout: NodeJS.Timeout | undefined;
+type SmppCommand = (
+  options: Record<string, string | number>,
+  response: (reply: SmppResponse) => void,
+  sent?: (reply: SmppResponse) => void,
+  failed?: (reply: SmppResponse, error?: Error) => void,
+) => boolean;
 
-  const timeoutPromise = new Promise<never>((_resolve, reject) => {
-    timeout = setTimeout(() => reject(new Error(message)), SMPP_TIMEOUT_MS);
-  });
+interface SmppSession extends EventEmitter {
+  bind_transceiver: SmppCommand;
+  submit_sm: SmppCommand;
+  query_sm: SmppCommand;
+  destroy(): void;
+}
 
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    if (timeout) clearTimeout(timeout);
+const require = createRequire(import.meta.url);
+const smpp = require("smpp") as {
+  connect(options: Record<string, string | number | boolean>): SmppSession;
+};
+
+const CONNECT_TIMEOUT_MS = 10_000;
+const BIND_TIMEOUT_MS = 5_000;
+const SUBMIT_TIMEOUT_MS = 15_000;
+const QUERY_TIMEOUT_MS = 4_000;
+const QUERY_SESSION_TIMEOUT_MS = 30_000;
+
+function waitForSession<T>(
+  session: SmppSession,
+  start: (resolve: (value: T) => void, reject: (error: Error) => void) => void,
+  timeoutMs: number,
+  operation: string,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      session.removeListener("error", fail);
+      session.removeListener("close", closed);
+    };
+    const succeed = (value: T) => {
+      cleanup();
+      resolve(value);
+    };
+    const fail = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const closed = () =>
+      fail(new Error(`SMPP session closed during ${operation}`));
+    const timer = setTimeout(
+      () => fail(new Error(`SMPP ${operation} timed out`)),
+      timeoutMs,
+    );
+
+    session.once("error", fail);
+    session.once("close", closed);
+    try {
+      start(succeed, fail);
+    } catch {
+      fail(new Error(`SMPP ${operation} failed`));
+    }
   });
 }
 
-function connect(credentials: SmppCredentials): Promise<any> {
-  return runWithTimeout(
-    new Promise((resolve, reject) => {
-      const session = smpp.connect(
-        {
-          url: `smpp://${credentials.host}:${credentials.port}`,
-          auto_enquire_link_period: 10_000,
-        },
-        () => resolve(session),
-      );
-
-      session.on("error", reject);
-      session.on("close", () => {
-        session.removeAllListeners("error");
-      });
-    }),
-    "Timed out connecting to SMPP host",
-  );
+async function connect(credentials: SmppCredentials): Promise<SmppSession> {
+  const host = credentials.host.replace(/^\[|\]$/g, "");
+  const tls = credentials.smppTls === true;
+  const session = smpp.connect({
+    host,
+    port: credentials.port,
+    tls,
+    // The library disables certificate verification unless explicitly enabled.
+    ...(tls
+      ? {
+          rejectUnauthorized: true,
+          minVersion: "TLSv1.2",
+          ...(isIP(host) ? {} : { servername: host }),
+        }
+      : {}),
+    connectTimeout: CONNECT_TIMEOUT_MS,
+  });
+  // Preserve an error listener during handoffs between commands and cleanup.
+  session.on("error", () => {});
+  const event = tls ? "secureConnect" : "connect";
+  let onConnected: () => void = () => {};
+  try {
+    return await waitForSession<SmppSession>(
+      session,
+      (resolve) => {
+        onConnected = () => resolve(session);
+        session.once(event, onConnected);
+      },
+      CONNECT_TIMEOUT_MS,
+      "connect",
+    );
+  } catch (error) {
+    // The library's timeout ends at TCP connect and does not cover TLS handshake.
+    session.destroy();
+    throw error;
+  } finally {
+    session.removeListener(event, onConnected);
+  }
 }
 
-function bindTransceiver(
-  session: any,
+async function bindTransceiver(
+  session: SmppSession,
   credentials: SmppCredentials,
 ): Promise<void> {
-  return runWithTimeout(
-    new Promise((resolve, reject) => {
+  const response = await waitForSession<SmppResponse>(
+    session,
+    (resolve, reject) => {
       session.bind_transceiver(
         {
           system_id: credentials.systemId,
           password: credentials.password,
           system_type: credentials.appId ?? "",
         },
-        (pdu: any) => {
-          if (pdu.command_status === 0) {
-            resolve();
-            return;
-          }
-
-          reject(
-            new Error(
-              `SMPP bind failed with status ${pdu.command_status ?? "unknown"}`,
-            ),
-          );
-        },
+        resolve,
+        undefined,
+        () => reject(new Error("SMPP bind could not be sent")),
       );
-    }),
-    "Timed out binding to SMPP host",
+    },
+    BIND_TIMEOUT_MS,
+    "bind",
   );
+  if (response.command_status !== 0) throw new Error("SMPP bind was rejected");
 }
 
-function submitSm(
-  session: any,
+function failed(recipient: string, error: string): SubmitMessageResult {
+  return { recipient, status: "failed", messageId: "", error };
+}
+
+function unknown(recipient: string): SubmitMessageResult {
+  return {
+    recipient,
+    status: "unknown",
+    messageId: "",
+    error:
+      "SMPP submission outcome is unknown. Check with the provider before retrying.",
+  };
+}
+
+async function submitSm(
+  session: SmppSession,
   input: SubmitMessageInput,
 ): Promise<SubmitMessageResult> {
-  return runWithTimeout(
-    new Promise((resolve) => {
+  const info = measure(input.content);
+  if (info.segments !== 1 || !input.content.trim()) {
+    return failed(
+      input.recipient,
+      "SMPP requires a nonempty single-segment message",
+    );
+  }
+
+  const response = await waitForSession<SmppResponse | null>(
+    session,
+    (resolve, reject) => {
       session.submit_sm(
         {
           source_addr: input.senderId,
           source_addr_ton: input.senderId ? 5 : 0,
-          source_addr_npi: input.senderId ? 0 : 0,
+          source_addr_npi: 0,
           destination_addr: input.recipient,
-          dest_addr_ton: input.recipient.startsWith("63") ? 1 : 0,
+          dest_addr_ton: 1,
           dest_addr_npi: 1,
           registered_delivery: 1,
           short_message: input.content,
+          data_coding: info.encoding === "GSM-7" ? 1 : 8,
         },
-        (pdu: any) => {
-          const messageId = pdu.message_id || pdu.messageId || "";
-
-          if (pdu.command_status === 0 && !messageId) {
-            resolve({
-              recipient: input.recipient,
-              status: "failed",
-              messageId: "",
-              error:
-                "SMPP accepted without a provider message ID; outcome unknown",
-            });
-            return;
-          }
-          if (pdu.command_status === 0) {
-            resolve({
-              recipient: input.recipient,
-              status: "submitted",
-              messageId,
-            });
-            return;
-          }
-
-          resolve({
-            recipient: input.recipient,
-            status: "failed",
-            messageId,
-            error: `SMPP submit failed with status ${pdu.command_status ?? "unknown"}`,
-          });
+        resolve,
+        undefined,
+        (_reply, error) => {
+          // The library reports a closed socket with no write error. A write
+          // error can follow a partial send, so leave its outcome unknown.
+          if (error) reject(new Error("SMPP submit write failed"));
+          else resolve(null);
         },
       );
-    }),
-    "Timed out submitting SMPP message",
+    },
+    SUBMIT_TIMEOUT_MS,
+    "submit",
   );
+  if (!response)
+    return failed(input.recipient, "SMPP session closed before submission");
+  if (response.command_status === 0) {
+    const messageId = response.message_id?.trim();
+    return messageId
+      ? { recipient: input.recipient, status: "submitted", messageId }
+      : unknown(input.recipient);
+  }
+  if (typeof response.command_status === "number") {
+    return failed(
+      input.recipient,
+      `SMPP submit failed with status ${response.command_status}`,
+    );
+  }
+  return unknown(input.recipient);
 }
 
 function mapMessageState(
-  messageState: number | undefined,
+  messageState: number,
 ): QueryMessageResult["sendResult"] | null {
   switch (messageState) {
-    case smpp.MESSAGE_STATE?.DELIVERED:
     case 2:
       return "delivered";
-    case smpp.MESSAGE_STATE?.EXPIRED:
-    case smpp.MESSAGE_STATE?.DELETED:
-    case smpp.MESSAGE_STATE?.UNDELIVERABLE:
-    case smpp.MESSAGE_STATE?.REJECTED:
     case 3:
     case 4:
     case 5:
     case 8:
       return "failed";
-    case smpp.MESSAGE_STATE?.ENROUTE:
-    case smpp.MESSAGE_STATE?.ACCEPTED:
     case 1:
     case 6:
       return "submitted";
@@ -179,80 +261,92 @@ function mapMessageState(
   }
 }
 
-function querySm(
-  session: any,
+async function querySm(
+  session: SmppSession,
   input: QueryMessageInput,
+  timeoutMs: number,
 ): Promise<QueryMessageResult | null> {
-  return runWithTimeout(
-    new Promise((resolve) => {
+  const response = await waitForSession<SmppResponse>(
+    session,
+    (resolve, reject) => {
       session.query_sm(
         {
           message_id: input.messageId,
           source_addr_ton: input.senderId ? 5 : 0,
-          source_addr_npi: input.senderId ? 0 : 0,
+          source_addr_npi: 0,
           source_addr: input.senderId,
         },
-        (pdu: any) => {
-          if (pdu.command_status !== 0) {
-            resolve(null);
-            return;
-          }
-
-          const sendResult = mapMessageState(pdu.message_state);
-          if (!sendResult) {
-            resolve(null);
-            return;
-          }
-
-          resolve({
-            messageId: pdu.message_id || input.messageId,
-            sendResult,
-            deliveredAt:
-              sendResult === "delivered" && pdu.final_date
-                ? new Date(pdu.final_date)
-                : sendResult === "delivered"
-                  ? new Date()
-                  : null,
-            failReason:
-              sendResult === "failed"
-                ? `SMPP message state ${pdu.message_state}`
-                : null,
-            messageState:
-              typeof pdu.message_state === "number" ? pdu.message_state : null,
-          });
-        },
+        resolve,
+        undefined,
+        () => reject(new Error("SMPP query could not be sent")),
       );
-    }),
-    "Timed out querying SMPP message",
+    },
+    timeoutMs,
+    "query",
   );
+  if (
+    response.command_status !== 0 ||
+    typeof response.message_state !== "number"
+  ) {
+    return null;
+  }
+  if (response.message_id && response.message_id !== input.messageId)
+    return null;
+  const sendResult = mapMessageState(response.message_state);
+  if (!sendResult) return null;
+  const date = response.final_date ? new Date(response.final_date) : null;
+  return {
+    messageId: input.messageId,
+    sendResult,
+    deliveredAt:
+      sendResult === "delivered"
+        ? date && Number.isFinite(date.getTime())
+          ? date
+          : new Date()
+        : null,
+    failReason:
+      sendResult === "failed"
+        ? `SMPP message state ${response.message_state}`
+        : null,
+    messageState: response.message_state,
+  };
 }
 
 export async function sendMessagesOverSmpp(
   credentials: SmppCredentials,
   messages: SubmitMessageInput[],
 ): Promise<SubmitMessageResult[]> {
-  const session = await connect(credentials);
-
+  if (messages.length === 0) return [];
+  let session: SmppSession | undefined;
   try {
+    session = await connect(credentials);
     await bindTransceiver(session, credentials);
     const results: SubmitMessageResult[] = [];
-
-    for (const message of messages) {
+    for (const [index, message] of messages.entries()) {
+      let result: SubmitMessageResult;
       try {
-        results.push(await submitSm(session, message));
-      } catch (error) {
-        results.push({
-          recipient: message.recipient,
-          status: "failed",
-          messageId: `smpp-error-${Date.now()}`,
-          error: error instanceof Error ? error.message : "SMPP submit failed",
-        });
+        result = await submitSm(session, message);
+      } catch {
+        result = unknown(message.recipient);
+      }
+      results.push(result);
+      if (result.status === "unknown") {
+        // Do not keep using a session after a missing submit response.
+        for (const remaining of messages.slice(index + 1)) {
+          results.push(
+            failed(remaining.recipient, "SMPP submission was not attempted"),
+          );
+        }
+        break;
       }
     }
-
     return results;
+  } catch {
+    return messages.map(({ recipient }) =>
+      failed(recipient, "SMPP connection or bind failed before submission"),
+    );
   } finally {
-    session.close();
+    session?.destroy();
   }
 }
 
@@ -260,25 +354,30 @@ export async function queryMessagesOverSmpp(
   credentials: SmppCredentials,
   messages: QueryMessageInput[],
 ): Promise<Map<string, QueryMessageResult>> {
+  const reports = new Map<string, QueryMessageResult>();
+  if (messages.length === 0) return reports;
+  const deadline = Date.now() + QUERY_SESSION_TIMEOUT_MS;
   const session = await connect(credentials);
 
   try {
     await bindTransceiver(session, credentials);
-    const reports = new Map<string, QueryMessageResult>();
-
     for (const message of messages) {
+      const timeRemaining = deadline - Date.now();
+      if (timeRemaining <= 0) break;
       try {
-        const report = await querySm(session, message);
-        if (report) {
-          reports.set(message.messageId, report);
-        }
+        const report = await querySm(
+          session,
+          message,
+          Math.min(timeRemaining, QUERY_TIMEOUT_MS),
+        );
+        if (report) reports.set(message.messageId, report);
       } catch {
-        // Keep the local status unchanged when a provider query times out.
+        // Keep the local status unchanged and close the timed-out session.
+        break;
       }
     }
-
     return reports;
   } finally {
-    session.close();
+    session.destroy();
   }
 }

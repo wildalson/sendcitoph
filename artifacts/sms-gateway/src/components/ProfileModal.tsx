@@ -9,7 +9,7 @@ interface Props {
 type Section = "info" | "email" | "phone" | "password";
 
 export default function ProfileModal({ onClose }: Props) {
-  const { user, token, updateUser } = useAuth();
+  const { user, token, updateUser, login } = useAuth();
   const [section, setSection] = useState<Section>("info");
 
   // Info section
@@ -19,6 +19,8 @@ export default function ProfileModal({ onClose }: Props) {
 
   // Email section
   const [newEmail, setNewEmail] = useState(user?.email ?? "");
+  const [emailPwd, setEmailPwd] = useState("");
+  const [emailCode, setEmailCode] = useState("");
   const [emailOtpSent, setEmailOtpSent] = useState(false);
   const [emailOtp, setEmailOtp] = useState("");
   const [emailDevOtp, setEmailDevOtp] = useState("");
@@ -37,6 +39,7 @@ export default function ProfileModal({ onClose }: Props) {
   const [currentPwd, setCurrentPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
   const [confirmPwd, setConfirmPwd] = useState("");
+  const [pwdCode, setPwdCode] = useState("");
   const [showPwd, setShowPwd] = useState(false);
   const [pwdSaving, setPwdSaving] = useState(false);
   const [pwdMsg, setPwdMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
@@ -45,8 +48,12 @@ export default function ProfileModal({ onClose }: Props) {
 
   async function callProfile(body: object) {
     const r = await fetch("/api/profile", { method: "PUT", headers, body: JSON.stringify(body) });
-    const data = await r.json();
-    if (r.ok) updateUser(data);
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const { token: refreshToken, ...freshUser } = data;
+      if (refreshToken) login(refreshToken, freshUser);
+      else updateUser(freshUser);
+    }
     return { ok: r.ok, data };
   }
 
@@ -60,10 +67,10 @@ export default function ProfileModal({ onClose }: Props) {
 
   async function saveEmail() {
     setEmailSaving(true); setEmailMsg(null);
-    const { ok, data } = await callProfile({ email: newEmail });
+    const { ok, data } = await callProfile({ email: newEmail, currentPassword: emailPwd, code: emailCode });
     setEmailSaving(false);
     setEmailMsg(ok ? { type: "ok", text: "Email updated. Please verify." } : { type: "err", text: data.error ?? "Failed" });
-    if (ok) { setEmailOtpSent(false); setEmailOtp(""); setEmailDevOtp(""); }
+    if (ok) { setEmailOtpSent(false); setEmailOtp(""); setEmailDevOtp(""); setEmailPwd(""); setEmailCode(""); }
   }
 
   async function sendEmailOtp() {
@@ -80,7 +87,7 @@ export default function ProfileModal({ onClose }: Props) {
     const r = await fetch("/api/profile/verify-otp", { method: "POST", headers, body: JSON.stringify({ type: "email", otp: emailOtp }) });
     const data = await r.json();
     setEmailSaving(false);
-    if (r.ok) { updateUser(data); setEmailOtpSent(false); setEmailOtp(""); setEmailDevOtp(""); setEmailMsg({ type: "ok", text: "Email verified!" }); }
+    if (r.ok) { updateUser(data.user); setEmailOtpSent(false); setEmailOtp(""); setEmailDevOtp(""); setEmailMsg({ type: "ok", text: "Email verified!" }); }
     else setEmailMsg({ type: "err", text: data.error ?? "Incorrect code" });
   }
 
@@ -125,11 +132,11 @@ export default function ProfileModal({ onClose }: Props) {
 
   async function savePassword() {
     if (newPwd !== confirmPwd) { setPwdMsg({ type: "err", text: "Passwords do not match" }); return; }
-    if (newPwd.length < 6) { setPwdMsg({ type: "err", text: "Password must be at least 6 characters" }); return; }
+    if (newPwd.length < 10) { setPwdMsg({ type: "err", text: "Password must be at least 10 characters" }); return; }
     setPwdSaving(true); setPwdMsg(null);
-    const { ok, data } = await callProfile({ currentPassword: currentPwd, newPassword: newPwd });
+    const { ok, data } = await callProfile({ currentPassword: currentPwd, newPassword: newPwd, code: pwdCode });
     setPwdSaving(false);
-    if (ok) { setCurrentPwd(""); setNewPwd(""); setConfirmPwd(""); setPwdMsg({ type: "ok", text: "Password changed successfully!" }); }
+    if (ok) { setCurrentPwd(""); setNewPwd(""); setConfirmPwd(""); setPwdCode(""); setPwdMsg({ type: "ok", text: "Password changed. Other sessions have been signed out." }); }
     else setPwdMsg({ type: "err", text: data.error ?? "Failed" });
   }
 
@@ -274,7 +281,19 @@ export default function ProfileModal({ onClose }: Props) {
                   onChange={e => setNewEmail(e.target.value)}
                   className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50 mb-2"
                 />
-                <button onClick={saveEmail} disabled={emailSaving || newEmail === user?.email}
+                <label className="block text-xs font-medium text-muted-foreground mb-2">
+                  Current password
+                  <input type="password" autoComplete="current-password" value={emailPwd}
+                    onChange={e => setEmailPwd(e.target.value)}
+                    className="w-full bg-background border border-input rounded px-3 py-2 mt-1 text-sm text-foreground" />
+                </label>
+                <label className="block text-xs font-medium text-muted-foreground mb-2">
+                  Authenticator code (if enabled)
+                  <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={emailCode}
+                    onChange={e => setEmailCode(e.target.value)}
+                    className="w-full bg-background border border-input rounded px-3 py-2 mt-1 text-sm text-foreground" />
+                </label>
+                <button onClick={saveEmail} disabled={emailSaving || !emailPwd || newEmail === user?.email}
                   className="w-full py-2 rounded bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 disabled:opacity-50 transition-colors">
                   {emailSaving ? "Saving..." : "Update Email"}
                 </button>
@@ -379,7 +398,7 @@ export default function ProfileModal({ onClose }: Props) {
             <div className="space-y-4">
               <div className="flex items-center gap-2 p-3 rounded-lg bg-muted/20 border border-border/50">
                 <Shield className="w-4 h-4 text-primary" />
-                <p className="text-xs text-muted-foreground">Use a strong password of at least 6 characters.</p>
+                <p className="text-xs text-muted-foreground">Use a strong password of at least 10 characters.</p>
               </div>
               {[
                 { label: "Current Password", value: currentPwd, set: setCurrentPwd },
@@ -402,7 +421,13 @@ export default function ProfileModal({ onClose }: Props) {
                   </div>
                 </div>
               ))}
-              <button onClick={savePassword} disabled={pwdSaving}
+              <label className="block text-xs font-medium text-muted-foreground">
+                Authenticator code (if enabled)
+                <input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={pwdCode}
+                  onChange={e => setPwdCode(e.target.value)}
+                  className="w-full bg-background border border-input rounded px-3 py-2 mt-1 text-sm text-foreground" />
+              </label>
+              <button onClick={savePassword} disabled={pwdSaving || !currentPwd}
                 className="w-full py-2 rounded bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 disabled:opacity-50 transition-colors">
                 {pwdSaving ? "Changing..." : "Change Password"}
               </button>

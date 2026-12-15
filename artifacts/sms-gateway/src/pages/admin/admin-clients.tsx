@@ -1,3 +1,4 @@
+import { pendingAdjustment, adjustClientWallet } from "./admin-client-wallet";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
@@ -36,7 +37,7 @@ const EMPTY_FORM: ClientForm = {
 };
 
 export default function AdminClients() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const [clients, setClients] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -50,6 +51,7 @@ export default function AdminClients() {
     id: number;
     username: string;
     balance: number;
+    reserved: number;
   } | null>(null);
   const [balanceAmount, setBalanceAmount] = useState("");
   const [balanceNote, setBalanceNote] = useState("");
@@ -97,47 +99,38 @@ export default function AdminClients() {
 
   async function handleDelete(id: number, username: string) {
     if (!confirm(`Delete client "${username}"? This cannot be undone.`)) return;
-    await fetch(`/api/admin/clients/${id}`, {
+    const response = await fetch(`/api/admin/clients/${id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      alert(data.error || "Unable to delete client");
+      return;
+    }
     loadClients();
   }
 
   async function handleBalanceAdjust() {
     if (!balanceModal) return;
-    const amount = parseFloat(balanceAmount);
-    if (isNaN(amount) || amount === 0) {
-      alert("Enter a valid amount (positive to add, negative to deduct)");
-      return;
-    }
+    if (!user || !token || balanceSaving) return;
     setBalanceSaving(true);
     try {
-      const response = await fetch(
-        `/api/admin/clients/${balanceModal.id}/balance`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${token}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            amount,
-            description: balanceNote || undefined,
-          }),
-        },
+      await adjustClientWallet(
+        user.id,
+        balanceModal.id,
+        token,
+        balanceAmount,
+        balanceNote,
       );
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        alert(error.error || "Balance adjustment failed");
-        return;
-      }
       setBalanceModal(null);
       setBalanceAmount("");
       setBalanceNote("");
       loadClients();
-    } catch {
-      alert("Network error. Check the client balance before retrying.");
+    } catch (error) {
+      alert(
+        error instanceof Error ? error.message : "Balance adjustment failed",
+      );
     } finally {
       setBalanceSaving(false);
     }
@@ -218,7 +211,7 @@ export default function AdminClients() {
                   Balance (₱)
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  Rate/SMS (₱)
+                  Rate/segment (₱)
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
                   Joined
@@ -284,7 +277,7 @@ export default function AdminClients() {
                       ₱{c.balance.toFixed(2)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono">
-                      ₱{c.smsRate.toFixed(4)}
+                      ₱{c.smsRate.toFixed(6)}
                     </td>
                     <td className="px-4 py-2.5 text-right text-muted-foreground">
                       {new Date(c.createdAt).toLocaleDateString()}
@@ -312,9 +305,12 @@ export default function AdminClients() {
                               id: c.id,
                               username: c.username,
                               balance: c.balance,
+                              reserved: c.reservedBalance,
                             });
-                            setBalanceAmount("");
-                            setBalanceNote("");
+                            const pending =
+                              user && pendingAdjustment(user.id, c.id);
+                            setBalanceAmount(pending?.amount ?? "");
+                            setBalanceNote(pending?.description ?? "");
                           }}
                           className="p-1.5 rounded hover:bg-amber-500/10 text-muted-foreground hover:text-amber-700 transition-colors"
                           title="Adjust balance"
@@ -387,11 +383,11 @@ export default function AdminClients() {
                   ))}
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
-                      SMS Rate (₱/msg)
+                      SMS rate (₱/segment)
                     </label>
                     <input
                       type="number"
-                      step="0.01"
+                      step="0.000001"
                       value={form.smsRate}
                       onChange={(e) =>
                         setForm((f) => ({
@@ -478,7 +474,10 @@ export default function AdminClients() {
               <h2 className="text-sm font-semibold text-foreground">
                 Recharge / Adjust Balance (PHP)
               </h2>
-              <button onClick={() => setBalanceModal(null)}>
+              <button
+                disabled={balanceSaving}
+                onClick={() => setBalanceModal(null)}
+              >
                 <X className="w-4 h-4 text-muted-foreground" />
               </button>
             </div>
@@ -492,7 +491,8 @@ export default function AdminClients() {
               <p className="text-xs text-muted-foreground">
                 Current balance:{" "}
                 <span className="text-primary font-mono">
-                  ₱{balanceModal.balance.toFixed(2)}
+                  ₱{balanceModal.balance.toFixed(2)} · available ₱
+                  {(balanceModal.balance - balanceModal.reserved).toFixed(2)}
                 </span>
               </p>
               <div>
@@ -501,7 +501,8 @@ export default function AdminClients() {
                 </label>
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.0001"
+                  disabled={balanceSaving}
                   value={balanceAmount}
                   onChange={(e) => setBalanceAmount(e.target.value)}
                   placeholder="e.g. 500 or -100"
@@ -514,6 +515,8 @@ export default function AdminClients() {
                 </label>
                 <input
                   type="text"
+                  disabled={balanceSaving}
+                  maxLength={300}
                   value={balanceNote}
                   onChange={(e) => setBalanceNote(e.target.value)}
                   placeholder="Payment reference, reason..."
@@ -523,6 +526,7 @@ export default function AdminClients() {
             </div>
             <div className="flex gap-2 px-5 py-4 border-t border-border">
               <button
+                disabled={balanceSaving}
                 onClick={() => setBalanceModal(null)}
                 className="flex-1 px-3 py-2 rounded border border-border text-xs text-muted-foreground hover:text-foreground"
               >

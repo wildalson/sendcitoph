@@ -5,6 +5,7 @@ import {
   jsonb,
   timestamp,
   serial,
+  numeric,
   index,
   uniqueIndex,
   boolean,
@@ -45,6 +46,10 @@ export const jobs = pgTable(
       .notNull()
       .references(() => tasksTable.id, { onDelete: "cascade" }),
     data: jsonb().notNull(),
+    unitRate: numeric("unit_rate", { precision: 10, scale: 6 }),
+    unallocated: numeric("unallocated", { precision: 20, scale: 6 })
+      .notNull()
+      .default("0"),
     due: timestamp({ withTimezone: true }).notNull(),
     status: text().notNull(),
     error: text(),

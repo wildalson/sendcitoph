@@ -1,9 +1,11 @@
 import type { Request, Response, NextFunction } from "express";
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
-import { SignJWT, jwtVerify, type JWTPayload } from "jose";
-import { db, usersTable } from "@workspace/db";
+import { SignJWT, jwtVerify } from "jose";
+import { db, security, usersTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 const LEGACY_PASSWORD_SALT = "sms_gateway_salt";
 const TOKEN_TTL = "12h";
@@ -34,17 +36,21 @@ export async function hashPassword(password: string) {
   return bcrypt.hash(password, BCRYPT_ROUNDS);
 }
 
-export async function verifyPassword(password: string, storedHash: string) {
-  if (
-    storedHash.startsWith("$2a$") ||
-    storedHash.startsWith("$2b$") ||
-    storedHash.startsWith("$2y$")
-  ) {
+export async function verifyPassword(password: unknown, storedHash: string) {
+  if (typeof password !== "string" || Buffer.byteLength(password) > 4096)
+    return false;
+  if (!isLegacyPasswordHash(storedHash)) {
     return (
       Buffer.byteLength(password) <= 72 && bcrypt.compare(password, storedHash)
     );
   }
-  return storedHash === legacyHashPassword(password);
+  return (
+    /^[a-f0-9]{64}$/.test(storedHash) &&
+    crypto.timingSafeEqual(
+      Buffer.from(storedHash, "hex"),
+      Buffer.from(legacyHashPassword(password), "hex"),
+    )
+  );
 }
 
 export function isLegacyPasswordHash(storedHash: string) {
@@ -55,23 +61,35 @@ export function isLegacyPasswordHash(storedHash: string) {
   );
 }
 
-export async function policy(id: number) {
-  const result = await db.execute(
-    sql`select * from security where owner=${id}`,
-  );
-  return result.rows?.[0] as
-    | {
-        version: number;
-        minutes: number;
-        totp?: string;
-        google?: string;
-        recovery?: string;
-      }
-    | undefined;
+export async function policy(
+  id: number,
+  executor: Tx | typeof db = db,
+): Promise<typeof security.$inferSelect | undefined> {
+  const [settings] = await executor
+    .select()
+    .from(security)
+    .where(eq(security.owner, id));
+  return settings;
 }
+
+type SessionPolicy = Pick<typeof security.$inferSelect, "version" | "minutes">;
+
+// The caller must guard and update the account row in this same transaction.
+export async function revokeUserSessions(tx: Tx, userId: number) {
+  const [settings] = await tx
+    .insert(security)
+    .values({ owner: userId, version: 1 })
+    .onConflictDoUpdate({
+      target: security.owner,
+      set: { version: sql`${security.version} + 1` },
+    })
+    .returning({ version: security.version, minutes: security.minutes });
+  return settings;
+}
+
 export async function generateToken(
   userId: number,
-  settings?: Awaited<ReturnType<typeof policy>>,
+  settings?: SessionPolicy | null,
 ) {
   return new SignJWT({ sub: String(userId), version: settings?.version ?? 0 })
     .setProtectedHeader({ alg: "HS256" })
@@ -80,28 +98,40 @@ export async function generateToken(
     .sign(tokenSecret());
 }
 
-export async function getAuthUserFromRequest(req: Request) {
+export async function getAuthSessionFromRequest(req: Request) {
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith("Bearer ")) return null;
 
   const token = authHeader.slice(7);
+  if (token.length > 2048) return null;
   try {
-    const { payload } = (await jwtVerify(token, tokenSecret())) as {
-      payload: JWTPayload & { sub: string };
-    };
+    const { payload } = await jwtVerify(token, tokenSecret(), {
+      algorithms: ["HS256"],
+      requiredClaims: ["sub", "exp"],
+    });
     const userId = Number(payload.sub);
-    if (!userId) return null;
-    const [user] = await db
-      .select()
-      .from(usersTable)
-      .where(eq(usersTable.id, userId));
-    if (!user || user.status === "suspended") return null;
-    if ((payload.version ?? 0) !== ((await policy(user.id))?.version ?? 0))
+    const version = payload.version ?? 0;
+    if (
+      !Number.isSafeInteger(userId) ||
+      userId < 1 ||
+      !Number.isSafeInteger(version)
+    )
       return null;
-    return user;
+    const [account] = await db
+      .select({ user: usersTable, settings: security })
+      .from(usersTable)
+      .leftJoin(security, eq(security.owner, usersTable.id))
+      .where(eq(usersTable.id, userId));
+    if (!account || account.user.status !== "active") return null;
+    if (version !== (account.settings?.version ?? 0)) return null;
+    return account;
   } catch {
     return null;
   }
+}
+
+export async function getAuthUserFromRequest(req: Request) {
+  return (await getAuthSessionFromRequest(req))?.user ?? null;
 }
 
 export async function requireAuth(

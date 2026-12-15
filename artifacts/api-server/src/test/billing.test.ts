@@ -1,88 +1,122 @@
-import { describe, it, expect, vi } from "vitest";
-import request from "supertest";
-import app from "../app";
+import { Router } from "express";
+import { PgDialect } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
+import billing from "../routes/billing";
+import { generateToken, requireAuth } from "../lib/auth";
+import { callRoute } from "./route-request";
 
-process.env.AUTH_TOKEN_SECRET = "test-secret-for-unit-tests-must-be-long-enough";
-process.env.ALLOWED_ORIGINS = "http://localhost:3000";
+const { select } = vi.hoisted(() => ({ select: vi.fn() }));
+vi.mock("@workspace/db", async () => ({
+  ...(await import("@workspace/db/schema")),
+  db: { select },
+}));
 
-vi.mock("@workspace/db", () => {
-  const billingRow = {
-    id: 1,
-    productId: 1,
-    taskId: 1,
-    type: "sms",
-    amount: "2.50",
-    messageCount: 10,
-    description: "Test batch",
-    createdAt: new Date(),
-  };
+const router = Router().use(requireAuth, billing);
+const actor = { id: 7, status: "active", role: "client" };
+const billingRow = {
+  id: 1,
+  productId: 5,
+  productName: "Product A",
+  clientName: "testuser",
+  taskId: 1,
+  taskName: "Task 1",
+  type: "sms",
+  amountExact: "2.500000",
+  balanceAfter: "12.500000",
+  messageCount: 10,
+  description: "internal supplier reference",
+  createdAt: new Date(),
+};
+const filters: SQL[] = [];
 
-  const selectChain = {
-    from: vi.fn().mockReturnThis(),
-    leftJoin: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    orderBy: vi.fn().mockReturnThis(),
-    limit: vi.fn().mockReturnThis(),
-    offset: vi.fn().mockResolvedValue([
-      { record: billingRow, productName: "Product A", taskName: "Task 1", clientName: "testuser" },
-    ]),
-    select: vi.fn().mockReturnThis(),
-  };
-
-  return {
-    db: {
-      select: vi.fn(() => selectChain),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      insert: vi.fn().mockReturnThis(),
-      values: vi.fn().mockReturnThis(),
-      returning: vi.fn().mockResolvedValue([]),
-      update: vi.fn().mockReturnThis(),
-      set: vi.fn().mockReturnThis(),
-      delete: vi.fn().mockReturnThis(),
-      execute: vi.fn().mockResolvedValue([]),
-    },
-    billingRecordsTable: {},
-    productsTable: {},
-    tasksTable: {},
-    usersTable: {},
-    messageRecordsTable: {},
-    loginAuditTable: {},
-    otpCodesTable: {},
-  };
+beforeEach(() => {
+  vi.stubEnv("AUTH_TOKEN_SECRET", "unit-test-signing-key-for-billing-routes");
+  filters.length = 0;
+  select.mockReset().mockImplementation((fields: Record<string, unknown>) => {
+    if ("user" in fields)
+      return {
+        from: () => ({
+          leftJoin: () => ({
+            where: async () => [{ user: actor, settings: null }],
+          }),
+        }),
+      };
+    return {
+      from: () => ({
+        innerJoin() {
+          return this;
+        },
+        leftJoin() {
+          return this;
+        },
+        where(filter: SQL) {
+          filters.push(filter);
+          if ("count" in fields) return [{ count: "1" }];
+          return {
+            orderBy: () => ({ limit: () => ({ offset: () => [billingRow] }) }),
+          };
+        },
+      }),
+    };
+  });
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("GET /api/billing", () => {
-  it("returns 401 without auth token", async () => {
-    const res = await request(app).get("/api/billing");
-    expect(res.status).toBe(401);
+  it.each(["/billing", "/billing/summary"])(
+    "rejects requests without a token for %s",
+    async (path) => {
+      const response = await callRoute(router, "GET", path);
+      expect(response).toEqual({
+        status: 401,
+        body: { error: "Unauthorized" },
+      });
+      expect(select).not.toHaveBeenCalled();
+    },
+  );
+
+  it("returns 401 and a structured error for an invalid bearer token", async () => {
+    const response = await callRoute(router, "GET", "/billing", {
+      token: "invalid-but-present",
+    });
+    expect(response).toEqual({ status: 401, body: { error: "Unauthorized" } });
+    expect(select).not.toHaveBeenCalled();
   });
 
-  it("returns 400 for invalid query params", async () => {
-    const res = await request(app)
-      .get("/api/billing?page=-1")
-      .set("Authorization", "Bearer fake-token");
-    // Either 401 (token invalid) or 400 (bad params) — both acceptable
-    expect([400, 401]).toContain(res.status);
+  it("returns 400 for invalid page numbers after authentication", async () => {
+    const token = await generateToken(actor.id);
+    const response = await callRoute(router, "GET", "/billing", {
+      token,
+      query: { page: "-1" },
+    });
+    expect(response.status).toBe(400);
+    expect(response.body).toHaveProperty("error");
+    expect(filters).toHaveLength(0);
   });
-});
 
-describe("GET /api/billing/summary", () => {
-  it("returns 401 without auth token", async () => {
-    const res = await request(app).get("/api/billing/summary");
-    expect(res.status).toBe(401);
-  });
-});
-
-describe("Billing response shape", () => {
-  it("billing list response has expected keys when auth is present", async () => {
-    // Verify the shape of what a valid response would contain
-    // Without a live DB, we verify the route responds structurally
-    const res = await request(app)
-      .get("/api/billing")
-      .set("Authorization", "Bearer invalid-but-structurally-present");
-    // Without valid JWT this returns 401 — confirms auth guard is in place
-    expect(res.status).toBe(401);
-    expect(res.body).toHaveProperty("error");
+  it("returns paginated billing records and scopes both records and totals to the client", async () => {
+    const token = await generateToken(actor.id);
+    const response = await callRoute(router, "GET", "/billing", {
+      token,
+      query: { page: "1", pageSize: "10" },
+    });
+    expect(response).toEqual({
+      status: 200,
+      body: {
+        data: [{ ...billingRow, description: "SMS usage charge", amount: 2.5 }],
+        total: 1,
+        page: 1,
+        pageSize: 10,
+      },
+    });
+    expect(filters).toHaveLength(2);
+    const dialect = new PgDialect();
+    for (const condition of filters) {
+      const query = dialect.sqlToQuery(condition);
+      expect(query.sql).toContain('"products"."user_id" = $1');
+      expect(query.params).toEqual([actor.id]);
+    }
   });
 });

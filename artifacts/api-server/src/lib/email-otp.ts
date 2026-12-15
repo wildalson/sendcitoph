@@ -66,8 +66,10 @@ export async function issueEmailOtp(key: string, email: string) {
     if (!response.ok) throw Error("Email provider rejected request");
     return "sent";
   } catch {
+    // Keep the resend cooldown when the mail provider times out or rejects the request.
     await db
-      .delete(registrationOtps)
+      .update(registrationOtps)
+      .set({ expiresAt: new Date() })
       .where(
         and(
           eq(registrationOtps.email, key),
@@ -79,7 +81,12 @@ export async function issueEmailOtp(key: string, email: string) {
 }
 // Call under a transaction and commit failed attempts. Never log or return the OTP.
 export async function consumeEmailOtp(tx: Tx, key: string, code: unknown) {
-  if (typeof code !== "string" || !/^\d{6}$/.test(code)) return false;
+  if (
+    !(process.env.ORBIT_EMAIL_OTP_SECRET || process.env.AUTH_TOKEN_SECRET) ||
+    typeof code !== "string" ||
+    !/^\d{6}$/.test(code)
+  )
+    return false;
   const [row] = await tx
     .select()
     .from(registrationOtps)

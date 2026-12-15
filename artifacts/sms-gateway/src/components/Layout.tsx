@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import StudioNav from "./StudioNav";
 import ProfileModal from "@/components/ProfileModal";
 import Brand from "@/components/Brand";
+import { formatPhp, useClientSummary } from "@/components/ClientWallet";
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
@@ -34,6 +35,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const { data: account } = useClientSummary(Boolean(user && userMenuOpen));
 
   const NAV_ITEMS = [
     { key: "dashboard", href: "/", icon: LayoutDashboard },
@@ -58,7 +60,11 @@ export default function Layout({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-background flex flex-col">
       {/* Top Nav */}
       <header className="h-14 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-4 shrink-0 z-50">
-        <Link href="/" aria-label="SendcitoPH home" className="flex items-center">
+        <Link
+          href="/"
+          aria-label="SendcitoPH home"
+          className="flex items-center"
+        >
           <Brand className="text-lg" />
         </Link>
 
@@ -142,6 +148,8 @@ export default function Layout({ children }: { children: ReactNode }) {
             <button
               className="flex items-center gap-2 text-xs text-sidebar-foreground/80 hover:text-sidebar-foreground transition-colors"
               onClick={() => setUserMenuOpen(!userMenuOpen)}
+              aria-label={t("accountSettings")}
+              aria-expanded={userMenuOpen}
             >
               <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center">
                 <User className="w-3.5 h-3.5 text-primary" />
@@ -180,12 +188,20 @@ export default function Layout({ children }: { children: ReactNode }) {
                       ))}
                   </div>
                 </div>
-                <div className="px-3 py-2 border-b border-border">
-                  <p className="text-xs text-muted-foreground">Balance (PHP)</p>
-                  <p className="text-sm font-mono font-semibold text-primary">
-                    ₱{(user?.balance ?? 0).toFixed(2)}
+                <Link
+                  href="/billing"
+                  onClick={() => setUserMenuOpen(false)}
+                  className="block px-3 py-2 border-b border-border hover:bg-muted/40"
+                >
+                  <p className="text-xs text-muted-foreground">
+                    {lang === "zh"
+                      ? "可用余额（PHP）"
+                      : "Available to send (PHP)"}
                   </p>
-                </div>
+                  <p className="text-sm font-mono font-semibold text-primary break-all">
+                    {formatPhp(account?.wallet?.availableBalance)}
+                  </p>
+                </Link>
                 <button
                   onClick={() => {
                     setUserMenuOpen(false);

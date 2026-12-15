@@ -1,92 +1,112 @@
 import { Router } from "express";
-import { db, usersTable, messageRecordsTable, productsTable } from "@workspace/db";
-import { eq, gte, inArray, sql } from "drizzle-orm";
+import {
+  db,
+  usersTable,
+  messageRecordsTable,
+  productsTable,
+  type User,
+} from "@workspace/db";
+import { and, asc, eq, gte, ne, sql } from "drizzle-orm";
 
 const router = Router();
 
+// Message timestamps are stored as UTC in PostgreSQL timestamp columns.
+const todayStart = sql`(date_trunc('day', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila') AT TIME ZONE 'Asia/Manila') AT TIME ZONE 'UTC'`;
+const monthStart = sql`(date_trunc('month', CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila') AT TIME ZONE 'Asia/Manila') AT TIME ZONE 'UTC'`;
+const liveRecord = ne(messageRecordsTable.sendResult, "simulated");
+const today = gte(messageRecordsTable.createdAt, todayStart);
+
 router.get("/dashboard/summary", async (req, res) => {
-  const userId = (req as any).user.id;
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId));
-  const balance = user ? Number(user.balance) : 0;
+  const actor = (req as { user?: User }).user!;
+  const [[wallet], [stats], productBalances] = await Promise.all([
+    db
+      .select({
+        balance: usersTable.balance,
+        reservedBalance: usersTable.reservedBalance,
+        availableBalance: sql<string>`${usersTable.balance} - ${usersTable.reservedBalance}`,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.id, actor.id)),
+    db
+      .select({
+        todaySent: sql<string>`count(*) filter (where ${today} and ${liveRecord})`,
+        monthSent: sql<string>`count(*) filter (where ${liveRecord})`,
+        todayDelivered: sql<string>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} = 'delivered')`,
+        todayFailed: sql<string>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} = 'failed')`,
+        todaySimulated: sql<string>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} = 'simulated')`,
+      })
+      .from(messageRecordsTable)
+      .innerJoin(
+        productsTable,
+        eq(messageRecordsTable.productId, productsTable.id),
+      )
+      .where(
+        and(
+          eq(productsTable.userId, actor.id),
+          gte(messageRecordsTable.createdAt, monthStart),
+        ),
+      ),
+    // Retain the legacy response fields for existing API consumers.
+    db
+      .select({
+        productId: productsTable.id,
+        productName: productsTable.name,
+        balance: productsTable.balance,
+      })
+      .from(productsTable)
+      .where(eq(productsTable.userId, actor.id)),
+  ]);
 
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  if (!wallet) {
+    res.status(401).json({ error: "Session expired" });
+    return;
+  }
 
-  const userProducts = await db.select().from(productsTable).where(eq(productsTable.userId, userId));
-  const userProductIds = userProducts.map((p) => p.id);
-
-  const [stats] = userProductIds.length > 0
-    ? await db.select({
-        todaySent: sql<number>`count(*) filter (where ${messageRecordsTable.createdAt} >= ${todayStart})`,
-        monthSent: sql<number>`count(*) filter (where ${messageRecordsTable.createdAt} >= ${monthStart})`,
-        todayDelivered: sql<number>`count(*) filter (where ${messageRecordsTable.createdAt} >= ${todayStart} and ${messageRecordsTable.sendResult} = 'delivered')`,
-        todayFailed: sql<number>`count(*) filter (where ${messageRecordsTable.createdAt} >= ${todayStart} and ${messageRecordsTable.sendResult} = 'failed')`,
-      }).from(messageRecordsTable).where(inArray(messageRecordsTable.productId, userProductIds))
-    : [{ todaySent: 0, monthSent: 0, todayDelivered: 0, todayFailed: 0 }];
-
-  const todaySent = Number(stats?.todaySent ?? 0);
-  const monthSent = Number(stats?.monthSent ?? 0);
-  const todayDelivered = Number(stats?.todayDelivered ?? 0);
-  const todayFailed = Number(stats?.todayFailed ?? 0);
-  const successRate = todaySent > 0 ? Math.round((todayDelivered / todaySent) * 1000) / 10 : 0;
-
-  const productBalances = userProducts.map(p => ({
-    productId: p.id,
-    productName: p.name,
-    balance: Number(p.balance),
-  }));
-
+  const todaySent = Number(stats.todaySent);
+  const todayDelivered = Number(stats.todayDelivered);
   res.json({
-    balance,
+    balance: Number(wallet.balance),
+    wallet,
     todaySent,
-    monthSent,
+    monthSent: Number(stats.monthSent),
     todayDelivered,
-    todayFailed,
-    successRate,
-    productBalances,
+    todayFailed: Number(stats.todayFailed),
+    todaySimulated: Number(stats.todaySimulated),
+    successRate:
+      todaySent > 0 ? Math.round((todayDelivered / todaySent) * 1000) / 10 : 0,
+    productBalances: productBalances.map((p) => ({
+      ...p,
+      balance: Number(p.balance),
+    })),
   });
 });
 
 router.get("/dashboard/traffic", async (req, res) => {
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  const user = (req as any).user;
-
-  const records = await db.select({
-    createdAt: messageRecordsTable.createdAt,
-    productId: messageRecordsTable.productId,
-  })
-    .from(messageRecordsTable)
-    .leftJoin(productsTable, eq(messageRecordsTable.productId, productsTable.id))
-    .where(user.role === "admin"
-      ? gte(messageRecordsTable.createdAt, monthStart)
-      : sql`${messageRecordsTable.createdAt} >= ${monthStart} and ${productsTable.userId} = ${user.id}`);
-
-  const products = await db.select().from(productsTable)
-    .where(user.role === "admin" ? undefined : eq(productsTable.userId, user.id));
-  const productMap = Object.fromEntries(products.map(p => [p.id, p.name]));
-
-  const grouped: Record<string, number> = {};
-  for (const r of records) {
-    const day = r.createdAt.getDate();
-    const key = `${day}:${r.productId}`;
-    grouped[key] = (grouped[key] ?? 0) + 1;
-  }
-
-  const result = Object.entries(grouped).map(([key, count]) => {
-    const [day, productId] = key.split(":").map(Number);
-    return {
+  const actor = (req as { user?: User }).user!;
+  const day = sql<number>`extract(day from ((${messageRecordsTable.createdAt} AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Manila'))::integer`;
+  const traffic = await db
+    .select({
       day,
-      productId,
-      productName: productMap[productId] ?? "Unknown",
-      count,
-    };
-  });
+      productId: productsTable.id,
+      productName: productsTable.name,
+      count: sql<string>`count(*)`,
+    })
+    .from(messageRecordsTable)
+    .innerJoin(
+      productsTable,
+      eq(messageRecordsTable.productId, productsTable.id),
+    )
+    .where(
+      and(
+        gte(messageRecordsTable.createdAt, monthStart),
+        liveRecord,
+        actor.role === "admin" ? undefined : eq(productsTable.userId, actor.id),
+      ),
+    )
+    .groupBy(day, productsTable.id, productsTable.name)
+    .orderBy(asc(day), asc(productsTable.id));
 
-  result.sort((a, b) => a.day - b.day || a.productId - b.productId);
-
-  res.json(result);
+  res.json(traffic.map((point) => ({ ...point, count: Number(point.count) })));
 });
 
 export default router;

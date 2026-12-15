@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { db, channelsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { seal } from "../lib/vault";
 import { CreateChannelBody } from "@workspace/api-zod";
 
 const router = Router();
@@ -42,25 +43,31 @@ router.post("/channels", async (req, res) => {
     res.status(400).json({ error: "Invalid request body" });
     return;
   }
-  const [channel] = await db.insert(channelsTable).values({
-    productId: parsed.data.productId,
-    name: parsed.data.name,
-    protocol: parsed.data.protocol,
-    host: parsed.data.host,
-    port: parsed.data.port,
-    username: parsed.data.username,
-    password: parsed.data.password,
-    maxBindings: parsed.data.maxBindings,
-    channelType: parsed.data.channelType,
-    status: "active",
-  }).returning();
+  const [channel] = await db
+    .insert(channelsTable)
+    .values({
+      productId: parsed.data.productId,
+      name: parsed.data.name,
+      protocol: parsed.data.protocol,
+      host: parsed.data.host,
+      port: parsed.data.port,
+      username: parsed.data.username,
+      password: "vault:v1:" + seal(parsed.data.password),
+      maxBindings: parsed.data.maxBindings,
+      channelType: parsed.data.channelType,
+      status: "active",
+    })
+    .returning();
   res.status(201).json(mapChannel(channel));
 });
 
 router.get("/channels/:id", async (req, res) => {
   if (!requireAdminUser(req, res)) return;
   const id = parseInt(req.params.id);
-  const [channel] = await db.select().from(channelsTable).where(eq(channelsTable.id, id));
+  const [channel] = await db
+    .select()
+    .from(channelsTable)
+    .where(eq(channelsTable.id, id));
   if (!channel) {
     res.status(404).json({ error: "Not found" });
     return;
@@ -76,17 +83,21 @@ router.put("/channels/:id", async (req, res) => {
     res.status(400).json({ error: "Invalid request body" });
     return;
   }
-  const [channel] = await db.update(channelsTable).set({
-    productId: parsed.data.productId,
-    name: parsed.data.name,
-    protocol: parsed.data.protocol,
-    host: parsed.data.host,
-    port: parsed.data.port,
-    username: parsed.data.username,
-    password: parsed.data.password,
-    maxBindings: parsed.data.maxBindings,
-    channelType: parsed.data.channelType,
-  }).where(eq(channelsTable.id, id)).returning();
+  const [channel] = await db
+    .update(channelsTable)
+    .set({
+      productId: parsed.data.productId,
+      name: parsed.data.name,
+      protocol: parsed.data.protocol,
+      host: parsed.data.host,
+      port: parsed.data.port,
+      username: parsed.data.username,
+      password: "vault:v1:" + seal(parsed.data.password),
+      maxBindings: parsed.data.maxBindings,
+      channelType: parsed.data.channelType,
+    })
+    .where(eq(channelsTable.id, id))
+    .returning();
   if (!channel) {
     res.status(404).json({ error: "Not found" });
     return;
