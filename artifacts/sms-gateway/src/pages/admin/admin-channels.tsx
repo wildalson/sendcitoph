@@ -27,7 +27,7 @@ const EMPTY_FORM: ChannelForm = {
 };
 
 const STATUS_STYLES: Record<string, string> = {
-  active: "bg-green-500/10 text-green-400 border-green-500/20",
+  active: "bg-green-500/10 text-green-700 border-green-500/20",
   inactive: "bg-muted/50 text-muted-foreground border-border",
   error: "bg-destructive/10 text-destructive border-destructive/20",
 };
@@ -135,11 +135,11 @@ export default function AdminChannels() {
             <div key={ch.id} className="bg-card border border-card-border rounded-lg p-4 hover:border-primary/20 transition-colors">
               <div className="flex items-start justify-between mb-3">
                 <div className="flex items-center gap-2">
-                  {ch.protocol === "SMPP" ? <Server className="w-4 h-4 text-primary" /> : <Wifi className="w-4 h-4 text-blue-400" />}
+                  {ch.protocol === "SMPP" ? <Server className="w-4 h-4 text-primary" /> : <Wifi className="w-4 h-4 text-blue-700" />}
                   <div>
                     <p className="text-sm font-semibold text-foreground">{ch.name}</p>
                     <div className="flex items-center gap-1.5 mt-0.5">
-                      <span className={`text-xs px-1.5 py-0.5 rounded border font-medium ${ch.protocol === "SMPP" ? "bg-primary/10 text-primary border-primary/20" : "bg-blue-400/10 text-blue-400 border-blue-400/20"}`}>
+                      <span className={`text-xs px-1.5 py-0.5 rounded border font-medium ${ch.protocol === "SMPP" ? "bg-primary/10 text-primary border-primary/20" : "bg-blue-400/10 text-blue-700 border-blue-400/20"}`}>
                         {ch.protocol}
                       </span>
                       <span className={`text-xs px-1.5 py-0.5 rounded border ${STATUS_STYLES[ch.status]}`}>

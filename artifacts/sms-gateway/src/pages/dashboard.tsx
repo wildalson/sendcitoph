@@ -13,7 +13,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 
-const PRODUCT_COLORS = ["#00cccc", "#3b82f6", "#a855f7", "#f59e0b", "#10b981"];
+const PRODUCT_COLORS = ["#6d28d9", "#a855f7", "#2563eb", "#b45309", "#0f766e"];
 
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -39,11 +39,11 @@ export default function DashboardPage() {
 
   const stats = [
     { label: t("balancePhp"),      value: `₱${balance.toFixed(2)}`,                         icon: CreditCard, color: "text-primary",      bg: "bg-primary/10" },
-    { label: t("todaySent"),       value: summary?.todaySent ?? 0,                            icon: Send,       color: "text-blue-400",     bg: "bg-blue-400/10" },
-    { label: t("monthSent"),       value: summary?.monthSent?.toLocaleString() ?? 0,          icon: TrendingUp, color: "text-purple-400",   bg: "bg-purple-400/10" },
-    { label: t("todayDelivered"),  value: summary?.todayDelivered ?? 0,                       icon: CheckCircle,color: "text-green-400",    bg: "bg-green-400/10" },
+    { label: t("todaySent"),       value: summary?.todaySent ?? 0,                            icon: Send,       color: "text-blue-700",     bg: "bg-blue-400/10" },
+    { label: t("monthSent"),       value: summary?.monthSent?.toLocaleString() ?? 0,          icon: TrendingUp, color: "text-purple-700",   bg: "bg-purple-400/10" },
+    { label: t("todayDelivered"),  value: summary?.todayDelivered ?? 0,                       icon: CheckCircle,color: "text-green-700",    bg: "bg-green-400/10" },
     { label: t("todayFailed"),     value: summary?.todayFailed ?? 0,                          icon: XCircle,    color: "text-destructive",  bg: "bg-destructive/10" },
-    { label: t("successRate"),     value: summary ? `${summary.successRate}%` : "—",          icon: Activity,   color: "text-amber-400",    bg: "bg-amber-400/10" },
+    { label: t("successRate"),     value: summary ? `${summary.successRate}%` : "—",          icon: Activity,   color: "text-amber-700",    bg: "bg-amber-400/10" },
   ];
 
   return (

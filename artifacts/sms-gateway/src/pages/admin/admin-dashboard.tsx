@@ -35,11 +35,11 @@ export default function AdminDashboard() {
 
   const statCards = stats ? [
     { label: "Total Clients", value: stats.totalClients, icon: Users, color: "text-primary", bg: "bg-primary/10" },
-    { label: "Active Clients", value: stats.activeClients, icon: UserCheck, color: "text-green-400", bg: "bg-green-400/10" },
-    { label: "Total Balance (₱)", value: `₱${stats.totalBalance.toFixed(2)}`, icon: DollarSign, color: "text-amber-400", bg: "bg-amber-400/10" },
-    { label: "Total Revenue (₱)", value: `₱${stats.totalRevenue.toFixed(2)}`, icon: TrendingUp, color: "text-purple-400", bg: "bg-purple-400/10" },
-    { label: "Total Sent", value: stats.totalSent.toLocaleString(), icon: Send, color: "text-blue-400", bg: "bg-blue-400/10" },
-    { label: "Delivered", value: stats.totalDelivered.toLocaleString(), icon: CheckCircle, color: "text-green-400", bg: "bg-green-400/10" },
+    { label: "Active Clients", value: stats.activeClients, icon: UserCheck, color: "text-green-700", bg: "bg-green-400/10" },
+    { label: "Total Balance (₱)", value: `₱${stats.totalBalance.toFixed(2)}`, icon: DollarSign, color: "text-amber-700", bg: "bg-amber-400/10" },
+    { label: "Total Revenue (₱)", value: `₱${stats.totalRevenue.toFixed(2)}`, icon: TrendingUp, color: "text-purple-700", bg: "bg-purple-400/10" },
+    { label: "Total Sent", value: stats.totalSent.toLocaleString(), icon: Send, color: "text-blue-700", bg: "bg-blue-400/10" },
+    { label: "Delivered", value: stats.totalDelivered.toLocaleString(), icon: CheckCircle, color: "text-green-700", bg: "bg-green-400/10" },
     { label: "Failed", value: stats.totalFailed.toLocaleString(), icon: XCircle, color: "text-destructive", bg: "bg-destructive/10" },
     { label: "Delivery Rate", value: `${stats.deliveryRate}%`, icon: Activity, color: "text-primary", bg: "bg-primary/10" },
   ] : [];
@@ -113,7 +113,7 @@ export default function AdminDashboard() {
                     <td className="px-4 py-2.5">
                       <span className={`px-1.5 py-0.5 rounded border text-xs ${
                         c.status === "active"
-                          ? "bg-green-500/10 text-green-400 border-green-500/20"
+                          ? "bg-green-500/10 text-green-700 border-green-500/20"
                           : "bg-destructive/10 text-destructive border-destructive/20"
                       }`}>
                         {c.status}

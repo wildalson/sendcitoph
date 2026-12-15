@@ -78,9 +78,9 @@ export default function CreateTaskPage() {
   );
 
   const OPERATOR_COLORS: Record<string, string> = {
-    Globe: "text-blue-400 bg-blue-500/10 border-blue-500/20",
-    Smart: "text-green-400 bg-green-500/10 border-green-500/20",
-    DITO: "text-purple-400 bg-purple-500/10 border-purple-500/20",
+    Globe: "text-blue-700 bg-blue-500/10 border-blue-500/20",
+    Smart: "text-green-700 bg-green-500/10 border-green-500/20",
+    DITO: "text-purple-700 bg-purple-500/10 border-purple-500/20",
     Unknown: "text-muted-foreground bg-muted/30 border-border",
   };
 
@@ -341,7 +341,7 @@ export default function CreateTaskPage() {
               />
               <div className="flex items-center justify-between mt-1.5">
                 <span
-                  className={`text-xs ${charCount > MAX_SMS_CHARS ? "text-amber-400" : "text-muted-foreground"}`}
+                  className={`text-xs ${charCount > MAX_SMS_CHARS ? "text-amber-700" : "text-muted-foreground"}`}
                 >
                   {charCount}/{MAX_SMS_CHARS} chars — {smsCount} SMS
                 </span>
@@ -430,9 +430,9 @@ export default function CreateTaskPage() {
 
             {/* Phone preview */}
             <div className="flex flex-col items-center">
-              <div className="w-72 bg-[#1a1a2e] rounded-3xl border-4 border-[#252545] shadow-xl overflow-hidden">
-                <div className="bg-[#252545] px-4 py-2 flex items-center justify-between">
-                  <span className="text-xs text-gray-400">
+              <div className="w-72 bg-white rounded-3xl border-4 border-violet-200 shadow-xl overflow-hidden">
+                <div className="bg-violet-100 px-4 py-2 flex items-center justify-between">
+                  <span className="text-xs text-gray-700">
                     {new Date().toLocaleTimeString("en-US", {
                       hour: "2-digit",
                       minute: "2-digit",
@@ -445,12 +445,12 @@ export default function CreateTaskPage() {
                     <div className="w-3 h-1.5 bg-gray-500 rounded-sm" />
                   </div>
                 </div>
-                <div className="bg-[#1e1e38] px-4 py-3 flex items-center gap-3 border-b border-[#252545]">
-                  <div className="w-9 h-9 rounded-full bg-[#252545] flex items-center justify-center">
-                    <Smartphone className="w-4 h-4 text-gray-400" />
+                <div className="bg-violet-50 px-4 py-3 flex items-center gap-3 border-b border-violet-200">
+                  <div className="w-9 h-9 rounded-full bg-violet-100 flex items-center justify-center">
+                    <Smartphone className="w-4 h-4 text-gray-700" />
                   </div>
                   <div>
-                    <p className="text-sm font-medium text-white">
+                    <p className="text-sm font-medium text-foreground">
                       {senderId || "SendcitoPH"}
                     </p>
                     <p className="text-xs text-gray-500">SMS</p>

@@ -156,7 +156,7 @@ function Applications({ clientId }: { clientId?: number }) {
         )}
       </div>
       {error && (
-        <p role="alert" className="text-sm text-red-400">
+        <p role="alert" className="text-sm text-red-700">
           {error}
         </p>
       )}
@@ -304,7 +304,7 @@ function Applications({ clientId }: { clientId?: number }) {
       )}
       {admin && secret && (
         <section className="border border-amber-500/50 bg-card rounded p-4 space-y-2">
-          <h2 className="font-semibold text-amber-400">Save credentials now</h2>
+          <h2 className="font-semibold text-amber-700">Save credentials now</h2>
           <p className="text-xs text-muted-foreground">
             API secrets are hashed and never displayed again. Store these
             securely.
@@ -410,7 +410,7 @@ function Applications({ clientId }: { clientId?: number }) {
                       : "Provided by administrator"}
                   </td>
                   <td
-                    className={`p-3 ${r.enabled ? "text-green-400" : "text-muted-foreground"}`}
+                    className={`p-3 ${r.enabled ? "text-green-700" : "text-muted-foreground"}`}
                   >
                     {r.enabled ? "Active" : "Deactivated"}
                   </td>

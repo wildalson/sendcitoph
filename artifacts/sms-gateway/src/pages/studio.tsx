@@ -1562,7 +1562,7 @@ function Dashboard(p: Props) {
     "Failed|失败",
     "Unknown|未知",
   ];
-  const colors = ["#78ddbb", "#a39aff", "#fb8e99", "#dbb774"];
+  const colors = ["#15803d", "#7c3aed", "#dc2626", "#b45309"];
   const counts = labels.map(
     (s) => rows.filter((r) => r.sendResult === s).length,
   );
@@ -2685,7 +2685,7 @@ function Checks(p: Props) {
       <div className="cards">
         {checks.map(([name, ok, url]) => (
           <Link key={url} href={url} className="check">
-            <i style={{ background: ok ? "#78ddbb" : "#dbb774" }} />
+            <i style={{ background: ok ? "#15803d" : "#b45309" }} />
             {t(name)}
             <small>{t(ok ? "Ready|就绪" : "Review|检查")} ↗</small>
           </Link>

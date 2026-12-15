@@ -3,8 +3,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { Download, ChevronLeft, ChevronRight } from "lucide-react";
 
 const RESULT_STYLES: Record<string, string> = {
-  delivered: "bg-green-500/10 text-green-400 border-green-500/20",
-  failed: "bg-red-500/10 text-red-300 border-red-500/20",
+  delivered: "bg-green-500/10 text-green-700 border-green-500/20",
+  failed: "bg-red-500/10 text-red-700 border-red-500/20",
 };
 
 const RESULT_LABELS: Record<string, string> = {
@@ -128,7 +128,7 @@ export default function AdminLogs() {
                     <td className="px-3 py-2.5 text-right font-mono text-primary">₱{r.cost.toFixed(2)}</td>
                     <td className="px-3 py-2.5 text-center">
                       {r.deliveryLatency != null ? (
-                        <span className={`px-2 py-0.5 rounded font-mono font-bold ${r.deliveryLatency > 100 ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-400"}`}>
+                        <span className={`px-2 py-0.5 rounded font-mono font-bold ${r.deliveryLatency > 100 ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-700"}`}>
                           {r.deliveryLatency}
                         </span>
                       ) : "—"}

@@ -13,9 +13,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useLang } from "@/hooks/useLang";
 
 const STATUS_STYLES: Record<string, string> = {
-  pending: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-  sending: "bg-blue-500/10 text-blue-400 border-blue-500/20",
-  completed: "bg-green-500/10 text-green-400 border-green-500/20",
+  pending: "bg-amber-500/10 text-amber-700 border-amber-500/20",
+  sending: "bg-blue-500/10 text-blue-700 border-blue-500/20",
+  completed: "bg-green-500/10 text-green-700 border-green-500/20",
   failed: "bg-destructive/10 text-destructive border-destructive/20",
   cancelled: "bg-muted text-muted-foreground border-border",
 };
@@ -229,10 +229,10 @@ export default function TasksPage() {
                     <td className="px-4 py-3 text-right font-mono">
                       {task.totalRecipients.toLocaleString()}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-blue-400">
+                    <td className="px-4 py-3 text-right font-mono text-blue-700">
                       {task.sentCount.toLocaleString()}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono text-green-400">
+                    <td className="px-4 py-3 text-right font-mono text-green-700">
                       {task.deliveredCount.toLocaleString()}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-destructive">

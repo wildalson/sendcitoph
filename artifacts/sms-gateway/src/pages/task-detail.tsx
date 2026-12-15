@@ -3,8 +3,8 @@ import { useGetTask, useListRecords } from "@workspace/api-client-react";
 import { ArrowLeft, CheckCircle, XCircle, Send, TrendingUp } from "lucide-react";
 
 const RESULT_STYLES: Record<string, string> = {
-  delivered: "bg-green-500/10 text-green-400 border-green-500/20",
-  failed: "bg-red-500/10 text-red-300 border-red-500/20",
+  delivered: "bg-green-500/10 text-green-700 border-green-500/20",
+  failed: "bg-red-500/10 text-red-700 border-red-500/20",
 };
 
 const RESULT_LABELS: Record<string, string> = {
@@ -42,10 +42,10 @@ export default function TaskDetailPage() {
 
   const stats = [
     { label: "Total Recipients", value: task.totalRecipients.toLocaleString(), icon: Send, color: "text-foreground" },
-    { label: "Sent Count", value: task.sentCount.toLocaleString(), icon: Send, color: "text-blue-400" },
-    { label: "Delivered", value: task.deliveredCount.toLocaleString(), icon: CheckCircle, color: "text-green-400" },
+    { label: "Sent Count", value: task.sentCount.toLocaleString(), icon: Send, color: "text-blue-700" },
+    { label: "Delivered", value: task.deliveredCount.toLocaleString(), icon: CheckCircle, color: "text-green-700" },
     { label: "Failed", value: task.failedCount.toLocaleString(), icon: XCircle, color: "text-destructive" },
-    { label: "Success Rate", value: `${task.successRate}%`, icon: TrendingUp, color: "text-amber-400" },
+    { label: "Success Rate", value: `${task.successRate}%`, icon: TrendingUp, color: "text-amber-700" },
     { label: "Delivery Rate", value: `${task.deliveryRate}%`, icon: TrendingUp, color: "text-primary" },
   ];
 
@@ -62,9 +62,9 @@ export default function TaskDetailPage() {
           <p className="text-xs text-muted-foreground">Task #{task.id} · {task.productName} · {new Date(task.createdAt).toLocaleString()}</p>
         </div>
         <span className={`ml-auto px-2 py-0.5 rounded border text-xs capitalize ${
-          task.status === "completed" ? "bg-green-500/10 text-green-400 border-green-500/20" :
+          task.status === "completed" ? "bg-green-500/10 text-green-700 border-green-500/20" :
           task.status === "failed" ? "bg-destructive/10 text-destructive border-destructive/20" :
-          "bg-amber-500/10 text-amber-400 border-amber-500/20"
+          "bg-amber-500/10 text-amber-700 border-amber-500/20"
         }`}>
           {task.status}
         </span>
@@ -131,7 +131,7 @@ export default function TaskDetailPage() {
                   <td className="px-4 py-2.5 text-center">
                     {r.deliveryLatency != null ? (
                       <span className={`px-2 py-0.5 rounded text-xs font-mono font-bold ${
-                        r.deliveryLatency > 100 ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-400"
+                        r.deliveryLatency > 100 ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-700"
                       }`}>
                         {r.deliveryLatency}
                       </span>

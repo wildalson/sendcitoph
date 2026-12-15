@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Layers, X } from "lucide-react";
 import { useLang } from "@/hooks/useLang";
 
-const COLORS = ["#00cccc", "#3b82f6", "#a855f7", "#f59e0b", "#10b981", "#ef4444"];
+const COLORS = ["#6d28d9", "#a855f7", "#2563eb", "#b45309", "#0f766e", "#b91c1c"];
 
 export default function WorkspacesPage() {
   const { t } = useLang();

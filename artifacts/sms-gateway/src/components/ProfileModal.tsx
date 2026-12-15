@@ -216,11 +216,11 @@ export default function ProfileModal({ onClose }: Props) {
                   <p className="text-sm font-medium text-foreground">{user?.email}</p>
                 </div>
                 {user?.emailVerified ? (
-                  <span className="flex items-center gap-1 text-xs text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded">
+                  <span className="flex items-center gap-1 text-xs text-green-700 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded">
                     <CheckCircle className="w-3 h-3" /> Verified
                   </span>
                 ) : (
-                  <span className="flex items-center gap-1 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-1 rounded">
+                  <span className="flex items-center gap-1 text-xs text-amber-700 bg-amber-500/10 border border-amber-500/20 px-2 py-1 rounded">
                     <AlertCircle className="w-3 h-3" /> Unverified
                   </span>
                 )}
@@ -228,10 +228,10 @@ export default function ProfileModal({ onClose }: Props) {
 
               {!user?.emailVerified && (
                 <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 space-y-2">
-                  <p className="text-xs font-medium text-amber-400">Verify your email address</p>
+                  <p className="text-xs font-medium text-amber-700">Verify your email address</p>
                   {!emailOtpSent ? (
                     <button onClick={sendEmailOtp} disabled={emailSaving}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs hover:bg-amber-500/20 transition-colors disabled:opacity-50">
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-700 text-xs hover:bg-amber-500/20 transition-colors disabled:opacity-50">
                       <Send className="w-3 h-3" />
                       {emailSaving ? "Sending..." : "Send Verification Code"}
                     </button>
@@ -281,7 +281,7 @@ export default function ProfileModal({ onClose }: Props) {
               </div>
 
               {emailMsg && (
-                <div className={`flex items-center gap-2 px-3 py-2 rounded text-xs ${emailMsg.type === "ok" ? "bg-green-500/10 text-green-400 border border-green-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
+                <div className={`flex items-center gap-2 px-3 py-2 rounded text-xs ${emailMsg.type === "ok" ? "bg-green-500/10 text-green-700 border border-green-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
                   {emailMsg.type === "ok" ? <CheckCircle className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
                   {emailMsg.text}
                 </div>
@@ -299,11 +299,11 @@ export default function ProfileModal({ onClose }: Props) {
                   <p className="text-xs text-muted-foreground/60 mt-0.5">Philippines numbers only (63XXXXXXXXXX)</p>
                 </div>
                 {user?.phone && (user?.phoneVerified ? (
-                  <span className="flex items-center gap-1 text-xs text-green-400 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded shrink-0">
+                  <span className="flex items-center gap-1 text-xs text-green-700 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded shrink-0">
                     <CheckCircle className="w-3 h-3" /> Verified
                   </span>
                 ) : (
-                  <span className="flex items-center gap-1 text-xs text-amber-400 bg-amber-500/10 border border-amber-500/20 px-2 py-1 rounded shrink-0">
+                  <span className="flex items-center gap-1 text-xs text-amber-700 bg-amber-500/10 border border-amber-500/20 px-2 py-1 rounded shrink-0">
                     <AlertCircle className="w-3 h-3" /> Unverified
                   </span>
                 ))}
@@ -327,10 +327,10 @@ export default function ProfileModal({ onClose }: Props) {
 
               {user?.phone && !user?.phoneVerified && (
                 <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 space-y-2">
-                  <p className="text-xs font-medium text-amber-400">Verify your mobile number</p>
+                  <p className="text-xs font-medium text-amber-700">Verify your mobile number</p>
                   {!phoneOtpSent ? (
                     <button onClick={sendPhoneOtp} disabled={phoneSaving}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs hover:bg-amber-500/20 transition-colors disabled:opacity-50">
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-700 text-xs hover:bg-amber-500/20 transition-colors disabled:opacity-50">
                       <Send className="w-3 h-3" />
                       {phoneSaving ? "Sending..." : "Send Verification Code"}
                     </button>
@@ -366,7 +366,7 @@ export default function ProfileModal({ onClose }: Props) {
               )}
 
               {phoneMsg && (
-                <div className={`flex items-center gap-2 px-3 py-2 rounded text-xs ${phoneMsg.type === "ok" ? "bg-green-500/10 text-green-400 border border-green-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
+                <div className={`flex items-center gap-2 px-3 py-2 rounded text-xs ${phoneMsg.type === "ok" ? "bg-green-500/10 text-green-700 border border-green-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
                   {phoneMsg.type === "ok" ? <CheckCircle className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
                   {phoneMsg.text}
                 </div>
@@ -407,7 +407,7 @@ export default function ProfileModal({ onClose }: Props) {
                 {pwdSaving ? "Changing..." : "Change Password"}
               </button>
               {pwdMsg && (
-                <div className={`flex items-center gap-2 px-3 py-2 rounded text-xs ${pwdMsg.type === "ok" ? "bg-green-500/10 text-green-400 border border-green-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
+                <div className={`flex items-center gap-2 px-3 py-2 rounded text-xs ${pwdMsg.type === "ok" ? "bg-green-500/10 text-green-700 border border-green-500/20" : "bg-destructive/10 text-destructive border border-destructive/20"}`}>
                   {pwdMsg.type === "ok" ? <CheckCircle className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
                   {pwdMsg.text}
                 </div>

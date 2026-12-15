@@ -14,7 +14,6 @@ import {
   User,
   Menu,
   X,
-  Send as BrandMark,
   ShieldCheck,
   Layers,
   Settings,
@@ -26,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import StudioNav from "./StudioNav";
 import ProfileModal from "@/components/ProfileModal";
+import Brand from "@/components/Brand";
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
@@ -55,21 +55,15 @@ export default function Layout({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen bg-background flex flex-col dark">
+    <div className="min-h-screen bg-background flex flex-col">
       {/* Top Nav */}
-      <header className="h-12 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-4 shrink-0 z-50">
-        <div className="flex items-center gap-2 text-primary font-bold text-lg tracking-tight">
-          <BrandMark className="w-5 h-5" />
-          <span>
-            SendcitoPH{" "}
-            <small className="text-muted-foreground text-xs font-medium">
-              {lang === "en" ? "Client Portal" : "客户门户"}
-            </small>
-          </span>
-        </div>
+      <header className="h-14 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-4 shrink-0 z-50">
+        <Link href="/" aria-label="SendcitoPH home" className="flex items-center">
+          <Brand className="text-lg" />
+        </Link>
 
         {/* Desktop nav */}
-        <nav className="hidden lg:flex items-center gap-1 flex-1">
+        <nav className="hidden xl:flex items-center gap-1 flex-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active =
@@ -79,10 +73,10 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link key={item.href} href={item.href}>
                 <span
                   className={cn(
-                    "flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors cursor-pointer",
+                    "flex items-center gap-1.5 px-2.5 py-2 rounded-md text-xs font-medium transition-colors cursor-pointer",
                     active
                       ? "bg-primary/10 text-primary"
-                      : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent",
+                      : "text-sidebar-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent",
                   )}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -101,7 +95,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           {/* Language toggle */}
           <button
             onClick={toggleLang}
-            className="hidden lg:flex items-center gap-1 px-2 py-1 rounded border border-border/50 text-xs text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors"
+            className="hidden xl:flex items-center gap-1 px-2 py-1 rounded border border-border/50 text-xs text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors"
             title="Switch language"
           >
             <Languages className="w-3.5 h-3.5" />
@@ -109,17 +103,17 @@ export default function Layout({ children }: { children: ReactNode }) {
           </button>
 
           {/* Verification badges */}
-          <div className="hidden lg:flex items-center gap-1.5">
+          <div className="hidden xl:flex items-center gap-1.5">
             {user?.emailVerified ? (
               <span
-                className="flex items-center gap-1 text-xs text-green-400"
+                className="flex items-center gap-1 text-xs text-green-700"
                 title="Email verified"
               >
                 <CheckCircle className="w-3 h-3" />
               </span>
             ) : (
               <span
-                className="flex items-center gap-1 text-xs text-amber-400/60"
+                className="flex items-center gap-1 text-xs text-amber-700"
                 title="Email not verified"
               >
                 <AlertCircle className="w-3 h-3" />
@@ -128,14 +122,14 @@ export default function Layout({ children }: { children: ReactNode }) {
             {user?.phone &&
               (user?.phoneVerified ? (
                 <span
-                  className="flex items-center gap-1 text-xs text-green-400"
+                  className="flex items-center gap-1 text-xs text-green-700"
                   title="Phone verified"
                 >
                   <CheckCircle className="w-3 h-3" />
                 </span>
               ) : (
                 <span
-                  className="flex items-center gap-1 text-xs text-amber-400/60"
+                  className="flex items-center gap-1 text-xs text-amber-700"
                   title="Phone not verified"
                 >
                   <AlertCircle className="w-3 h-3" />
@@ -152,7 +146,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center">
                 <User className="w-3.5 h-3.5 text-primary" />
               </div>
-              <span className="hidden lg:block">{user?.username}</span>
+              <span className="hidden xl:block">{user?.username}</span>
               <ChevronDown className="w-3 h-3" />
             </button>
             {userMenuOpen && (
@@ -166,21 +160,21 @@ export default function Layout({ children }: { children: ReactNode }) {
                   </p>
                   <div className="flex gap-2 mt-1">
                     {user?.emailVerified ? (
-                      <span className="text-xs text-green-400 flex items-center gap-0.5">
+                      <span className="text-xs text-green-700 flex items-center gap-0.5">
                         <CheckCircle className="w-2.5 h-2.5" /> Email
                       </span>
                     ) : (
-                      <span className="text-xs text-amber-400 flex items-center gap-0.5">
+                      <span className="text-xs text-amber-700 flex items-center gap-0.5">
                         <AlertCircle className="w-2.5 h-2.5" /> Email
                       </span>
                     )}
                     {user?.phone &&
                       (user?.phoneVerified ? (
-                        <span className="text-xs text-green-400 flex items-center gap-0.5">
+                        <span className="text-xs text-green-700 flex items-center gap-0.5">
                           <CheckCircle className="w-2.5 h-2.5" /> Mobile
                         </span>
                       ) : (
-                        <span className="text-xs text-amber-400 flex items-center gap-0.5">
+                        <span className="text-xs text-amber-700 flex items-center gap-0.5">
                           <AlertCircle className="w-2.5 h-2.5" /> Mobile
                         </span>
                       ))}
@@ -204,7 +198,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 </button>
                 {user?.role === "admin" && (
                   <Link href="/admin">
-                    <span className="w-full flex items-center gap-2 px-3 py-2 text-xs text-red-400 hover:bg-red-500/10 transition-colors cursor-pointer border-b border-border">
+                    <span className="w-full flex items-center gap-2 px-3 py-2 text-xs text-red-700 hover:bg-red-500/10 transition-colors cursor-pointer border-b border-border">
                       <ShieldCheck className="w-3.5 h-3.5" />
                       {t("adminPanel")}
                     </span>
@@ -226,7 +220,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
           {/* Mobile menu toggle */}
           <button
-            className="lg:hidden text-foreground"
+            className="xl:hidden text-foreground"
             onClick={() => setMobileOpen(!mobileOpen)}
           >
             {mobileOpen ? (
@@ -240,7 +234,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
       {/* Mobile nav */}
       {mobileOpen && (
-        <div className="lg:hidden fixed inset-0 top-12 bg-sidebar z-40 p-4">
+        <div className="xl:hidden fixed inset-0 top-14 bg-sidebar z-40 p-4">
           <div className="flex justify-end mb-3">
             <button
               onClick={toggleLang}
@@ -263,7 +257,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                       "flex items-center gap-2 px-3 py-2.5 rounded text-sm font-medium cursor-pointer transition-colors",
                       active
                         ? "bg-primary/10 text-primary"
-                        : "text-sidebar-foreground/70 hover:text-sidebar-foreground",
+                        : "text-sidebar-foreground hover:text-sidebar-foreground",
                     )}
                     onClick={() => setMobileOpen(false)}
                   >
@@ -281,7 +275,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link href="/admin">
                 <span
                   onClick={() => setMobileOpen(false)}
-                  className="flex items-center gap-2 px-3 py-2.5 rounded text-sm font-medium cursor-pointer transition-colors text-red-400 hover:bg-red-500/10"
+                  className="flex items-center gap-2 px-3 py-2.5 rounded text-sm font-medium cursor-pointer transition-colors text-red-700 hover:bg-red-500/10"
                 >
                   <ShieldCheck className="w-4 h-4" />
                   {t("adminPanel")}

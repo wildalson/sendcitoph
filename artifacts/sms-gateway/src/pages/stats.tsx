@@ -2,7 +2,7 @@ import { useGetRecordStats, useGetDashboardTraffic, useListProducts } from "@wor
 import { useLang } from "@/hooks/useLang";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from "recharts";
 
-const COLORS = ["#00cccc", "#3b82f6", "#a855f7", "#f59e0b", "#10b981", "#ef4444"];
+const COLORS = ["#6d28d9", "#a855f7", "#2563eb", "#b45309", "#0f766e", "#b91c1c"];
 
 export default function StatsPage() {
   const { t } = useLang();
@@ -35,11 +35,11 @@ export default function StatsPage() {
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { label: t("totalSent"),    value: stats.totalSent.toLocaleString(),    color: "text-foreground" },
-            { label: t("delivered"),    value: stats.totalDelivered.toLocaleString(), color: "text-green-400" },
+            { label: t("delivered"),    value: stats.totalDelivered.toLocaleString(), color: "text-green-700" },
             { label: t("failed"),       value: stats.totalFailed.toLocaleString(),  color: "text-destructive" },
             { label: t("deliveryRate"), value: `${stats.deliveryRate}%`,            color: "text-primary" },
-            { label: t("totalCost"),    value: `₱${stats.totalCost.toFixed(4)}`,    color: "text-amber-400" },
-            { label: t("avgLatency"),   value: `${stats.avgLatencyMs}ms`,           color: "text-blue-400" },
+            { label: t("totalCost"),    value: `₱${stats.totalCost.toFixed(4)}`,    color: "text-amber-700" },
+            { label: t("avgLatency"),   value: `${stats.avgLatencyMs}ms`,           color: "text-blue-700" },
           ].map((s) => (
             <div key={s.label} className="bg-card border border-card-border rounded-lg p-3">
               <p className="text-xs text-muted-foreground mb-1">{s.label}</p>

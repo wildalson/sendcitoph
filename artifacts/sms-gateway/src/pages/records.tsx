@@ -271,7 +271,7 @@ export default function RecordsPage() {
           : ""}
       </p>
       {error && (
-        <p role="alert" className="text-red-400 text-sm">
+        <p role="alert" className="text-red-700 text-sm">
           {error}
         </p>
       )}
@@ -310,7 +310,7 @@ export default function RecordsPage() {
                   <td className="p-3">{r.operator}</td>
                   <td className="p-3 font-mono">{r.recipient}</td>
                   <td
-                    className={`p-3 ${r.result === "delivered" ? "text-green-400" : r.result === "failed" ? "text-red-400" : "text-muted-foreground"}`}
+                    className={`p-3 ${r.result === "delivered" ? "text-green-700" : r.result === "failed" ? "text-red-700" : "text-muted-foreground"}`}
                     title={r.failReason}
                   >
                     {r.result}

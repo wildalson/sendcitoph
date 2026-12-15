@@ -267,7 +267,7 @@ export default function AdminClients() {
                     </td>
                     <td className="px-4 py-2.5">
                       <span
-                        className={`px-1.5 py-0.5 rounded border text-xs ${c.status === "active" ? "bg-green-500/10 text-green-400 border-green-500/20" : "bg-destructive/10 text-destructive border-destructive/20"}`}
+                        className={`px-1.5 py-0.5 rounded border text-xs ${c.status === "active" ? "bg-green-500/10 text-green-700 border-green-500/20" : "bg-destructive/10 text-destructive border-destructive/20"}`}
                       >
                         {c.status}
                       </span>
@@ -316,7 +316,7 @@ export default function AdminClients() {
                             setBalanceAmount("");
                             setBalanceNote("");
                           }}
-                          className="p-1.5 rounded hover:bg-amber-500/10 text-muted-foreground hover:text-amber-400 transition-colors"
+                          className="p-1.5 rounded hover:bg-amber-500/10 text-muted-foreground hover:text-amber-700 transition-colors"
                           title="Adjust balance"
                         >
                           <DollarSign className="w-3.5 h-3.5" />

@@ -92,12 +92,12 @@ export default function BillingPage() {
             {
               label: t("totalSent"),
               value: summary.totalSent.toLocaleString(),
-              color: "text-blue-400",
+              color: "text-blue-700",
             },
             {
               label: t("delivered"),
               value: summary.totalDelivered.toLocaleString(),
-              color: "text-green-400",
+              color: "text-green-700",
             },
             {
               label: t("failed"),
@@ -107,7 +107,7 @@ export default function BillingPage() {
             {
               label: t("deliveryRate"),
               value: `${summary.deliveryRate}%`,
-              color: "text-amber-400",
+              color: "text-amber-700",
             },
           ].map((s) => (
             <div
@@ -208,7 +208,7 @@ export default function BillingPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       <span
-                        className={`px-1.5 py-0.5 rounded border capitalize ${b.type === "sms" ? "bg-blue-500/10 text-blue-400 border-blue-500/20" : "bg-green-500/10 text-green-400 border-green-500/20"}`}
+                        className={`px-1.5 py-0.5 rounded border capitalize ${b.type === "sms" ? "bg-blue-500/10 text-blue-700 border-blue-500/20" : "bg-green-500/10 text-green-700 border-green-500/20"}`}
                       >
                         {b.type === "sms" ? t("sms") : t("recharge")}
                       </span>

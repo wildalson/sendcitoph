@@ -15,9 +15,9 @@ import {
   Menu,
   X,
   ShieldCheck,
-  Send,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import Brand from "@/components/Brand";
 
 const NAV_ITEMS = [
   { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
@@ -48,20 +48,18 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-background flex dark">
+    <div className="min-h-screen bg-background flex">
       {/* Sidebar */}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-40 w-56 bg-sidebar border-r border-sidebar-border flex flex-col transition-transform",
+          "fixed inset-y-0 left-0 z-40 w-60 bg-sidebar border-r border-sidebar-border flex flex-col transition-transform",
           mobileOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
         )}
       >
-        <div className="h-12 flex items-center gap-2 px-4 border-b border-sidebar-border shrink-0">
-          <Send className="w-5 h-5 text-primary" />
-          <span className="text-sm font-bold text-foreground tracking-tight">
-            SendcitoPH Admin
-          </span>
-        </div>
+        <Link href="/admin" className="h-14 flex items-center gap-3 px-4 border-b border-sidebar-border shrink-0">
+          <Brand className="text-lg" />
+          <span className="text-xs font-medium text-muted-foreground">Admin</span>
+        </Link>
 
         <nav className="flex-1 p-3 space-y-0.5 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
@@ -74,10 +72,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 <span
                   onClick={() => setMobileOpen(false)}
                   className={cn(
-                    "flex items-center gap-2.5 px-3 py-2 rounded text-sm font-medium transition-colors cursor-pointer",
+                    "flex items-center gap-2.5 px-3 py-2.5 rounded-md text-sm font-medium transition-colors cursor-pointer",
                     active
                       ? "bg-primary/10 text-primary"
-                      : "text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent",
+                      : "text-sidebar-foreground hover:text-sidebar-foreground hover:bg-sidebar-accent",
                   )}
                 >
                   <Icon className="w-4 h-4" />
@@ -90,8 +88,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
         <div className="p-3 border-t border-sidebar-border">
           <div className="flex items-center gap-2 px-2 py-1.5 mb-1">
-            <div className="w-7 h-7 rounded-full bg-red-500/20 border border-red-500/30 flex items-center justify-center">
-              <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
+            <div className="w-7 h-7 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center">
+              <ShieldCheck className="w-3.5 h-3.5 text-primary" />
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-medium text-foreground truncate">
@@ -121,8 +119,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
       )}
 
       {/* Main content */}
-      <div className="flex-1 md:ml-56 flex flex-col">
-        <header className="h-12 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-3 md:hidden shrink-0">
+      <div className="flex-1 md:ml-60 min-w-0 flex flex-col">
+        <header className="h-14 bg-sidebar border-b border-sidebar-border flex items-center px-4 gap-3 md:hidden shrink-0">
           <button
             onClick={() => setMobileOpen(!mobileOpen)}
             className="text-foreground"
@@ -133,9 +131,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
               <Menu className="w-5 h-5" />
             )}
           </button>
-          <span className="text-sm font-bold text-foreground">
-            SendcitoPH Admin
-          </span>
+          <Brand className="text-lg" />
+          <span className="text-xs font-medium text-muted-foreground">Admin</span>
         </header>
         <main className="flex-1 overflow-auto">{children}</main>
       </div>

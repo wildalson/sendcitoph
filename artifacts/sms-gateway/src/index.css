@@ -72,120 +72,73 @@
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* SendcitoPH — accessible white and royal-violet palette. */
 :root {
-  --button-outline: rgba(0,0,0, .10);
-  --badge-outline: rgba(0,0,0, .05);
+  color-scheme: light;
+  --brand-violet: #6d28d9;
+  --brand-violet-soft: #ede9fe;
+  --brand-lilac: #a855f7;
+  --button-outline: rgba(65, 37, 108, .12);
+  --badge-outline: rgba(65, 37, 108, .08);
   --opaque-button-border-intensity: -8;
-  --elevate-1: rgba(0,0,0, .03);
-  --elevate-2: rgba(0,0,0, .08);
+  --elevate-1: rgba(65, 37, 108, .025);
+  --elevate-2: rgba(65, 37, 108, .07);
 
-  /* Light mode - though the app should default to dark, we provide a cool slate light mode */
-  --background: 210 20% 98%;
-  --foreground: 222 47% 11%;
-  --border: 214 32% 91%;
-  --card: 0 0% 100%;
-  --card-foreground: 222 47% 11%;
-  --card-border: 214 32% 91%;
-  --sidebar: 210 20% 96%;
-  --sidebar-foreground: 222 47% 11%;
-  --sidebar-border: 214 32% 91%;
-  --sidebar-primary: 180 100% 25%;
-  --sidebar-primary-foreground: 0 0% 100%;
-  --sidebar-accent: 214 32% 91%;
-  --sidebar-accent-foreground: 222 47% 11%;
-  --sidebar-ring: 180 100% 25%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 222 47% 11%;
-  --popover-border: 214 32% 91%;
-  --primary: 180 100% 30%;
-  --primary-foreground: 0 0% 100%;
-  --secondary: 210 40% 96%;
-  --secondary-foreground: 222 47% 11%;
-  --muted: 210 40% 96%;
-  --muted-foreground: 215 16% 47%;
-  --accent: 210 40% 96%;
-  --accent-foreground: 222 47% 11%;
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 210 40% 98%;
-  --success: 142 71% 45%;
-  --success-foreground: 144 100% 11%;
-  --warning: 38 92% 50%;
-  --warning-foreground: 48 96% 11%;
-  --input: 214 32% 91%;
-  --ring: 180 100% 30%;
-  --chart-1: 180 100% 30%;
-  --chart-2: 200 80% 40%;
-  --chart-3: 220 80% 50%;
-  --chart-4: 240 80% 60%;
-  --chart-5: 260 80% 70%;
+  --background: 257.14 53.85% 97.45%;
+  --foreground: 261.60 34.25% 14.31%;
+  --border: 262.11 38.78% 90.39%;
+  --card: 0.00 0.00% 100.00%;
+  --card-foreground: 261.60 34.25% 14.31%;
+  --card-border: 262.11 38.78% 90.39%;
+  --sidebar: 0.00 0.00% 100.00%;
+  --sidebar-foreground: 261.18 23.94% 27.84%;
+  --sidebar-border: 262.11 38.78% 90.39%;
+  --sidebar-primary: 263.39 69.96% 50.39%;
+  --sidebar-primary-foreground: 0.00 0.00% 100.00%;
+  --sidebar-accent: 262.11 76.00% 95.10%;
+  --sidebar-accent-foreground: 262.50 67.33% 39.61%;
+  --sidebar-ring: 263.39 69.96% 50.39%;
+  --popover: 0.00 0.00% 100.00%;
+  --popover-foreground: 261.60 34.25% 14.31%;
+  --popover-border: 265.71 33.33% 87.65%;
+  --primary: 263.39 69.96% 50.39%;
+  --primary-foreground: 0.00 0.00% 100.00%;
+  --secondary: 262.11 76.00% 95.10%;
+  --secondary-foreground: 262.50 67.33% 39.61%;
+  --muted: 260.00 39.13% 95.49%;
+  --muted-foreground: 260.69 13.74% 41.37%;
+  --accent: 251.43 91.30% 95.49%;
+  --accent-foreground: 262.50 67.33% 39.61%;
+  --destructive: 0.00 73.71% 41.76%;
+  --destructive-foreground: 0.00 0.00% 100.00%;
+  --success: 142.43 71.81% 29.22%;
+  --success-foreground: 0.00 0.00% 100.00%;
+  --warning: 35.45 91.67% 32.94%;
+  --warning-foreground: 0.00 0.00% 100.00%;
+  --input: 265.00 33.33% 85.88%;
+  --ring: 263.39 69.96% 50.39%;
+  --chart-1: 263.39 69.96% 50.39%;
+  --chart-2: 275.11 62.79% 57.84%;
+  --chart-3: 221.21 83.19% 53.33%;
+  --chart-4: 175.34 77.44% 26.08%;
+  --chart-5: 25.96 90.48% 37.06%;
+
+  --primary-border: #5b21b6;
+  --secondary-border: #e1d7f6;
+  --muted-border: #e4ddef;
+  --accent-border: #ded2f8;
+  --destructive-border: #991b1b;
+  --sidebar-primary-border: #5b21b6;
+  --sidebar-accent-border: #ded2f8;
 
   --app-font-sans: 'Inter', sans-serif;
   --app-font-serif: Georgia, serif;
   --app-font-mono: 'JetBrains Mono', 'Menlo', monospace;
-  --radius: 0.25rem;
-
-  --shadow-sm: 0px 2px 0px 0px rgba(0,0,0,0.02);
-  --shadow: 0px 2px 0px 0px rgba(0,0,0,0.05);
-  --shadow-md: 0px 4px 6px -1px rgba(0,0,0,0.1);
-  --shadow-lg: 0px 10px 15px -3px rgba(0,0,0,0.1);
-}
-
-.dark {
-  --button-outline: rgba(255,255,255, .10);
-  --badge-outline: rgba(255,255,255, .05);
-  --opaque-button-border-intensity: 9;
-  --elevate-1: rgba(255,255,255, .04);
-  --elevate-2: rgba(255,255,255, .09);
-
-  /* Very dark blue-gray / slate command center theme */
-  --background: 224 40% 7%;
-  --foreground: 210 40% 98%;
-  --border: 215 28% 17%;
-  --card: 222 40% 10%;
-  --card-foreground: 210 40% 98%;
-  --card-border: 215 28% 17%;
-  --sidebar: 224 40% 6%;
-  --sidebar-foreground: 210 40% 98%;
-  --sidebar-border: 215 28% 17%;
-  --sidebar-primary: 180 100% 40%;
-  --sidebar-primary-foreground: 224 40% 7%;
-  --sidebar-accent: 215 28% 17%;
-  --sidebar-accent-foreground: 210 40% 98%;
-  --sidebar-ring: 180 100% 40%;
-  --popover: 222 40% 10%;
-  --popover-foreground: 210 40% 98%;
-  --popover-border: 215 28% 17%;
-  
-  /* Cyber cyan primary */
-  --primary: 180 100% 40%;
-  --primary-foreground: 224 40% 7%;
-  
-  --secondary: 215 28% 17%;
-  --secondary-foreground: 210 40% 98%;
-  
-  --muted: 215 28% 15%;
-  --muted-foreground: 215 20% 65%;
-  
-  --accent: 215 28% 17%;
-  --accent-foreground: 210 40% 98%;
-  
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 210 40% 98%;
-  
-  --success: 142 71% 45%;
-  --success-foreground: 210 40% 98%;
-
-  --warning: 38 92% 50%;
-  --warning-foreground: 210 40% 98%;
-  
-  --input: 215 28% 17%;
-  --ring: 180 100% 40%;
-  
-  --chart-1: 180 100% 40%;
-  --chart-2: 200 80% 50%;
-  --chart-3: 220 80% 60%;
-  --chart-4: 240 80% 70%;
-  --chart-5: 260 80% 80%;
+  --radius: 0.625rem;
+  --shadow-sm: 0 1px 3px rgba(45, 26, 77, .05);
+  --shadow: 0 2px 5px rgba(45, 26, 77, .06);
+  --shadow-md: 0 4px 14px rgba(45, 26, 77, .08);
+  --shadow-lg: 0 10px 32px rgba(45, 26, 77, .10);
 }
 
 @layer base {
@@ -195,4 +148,31 @@
   body {
     @apply font-sans antialiased bg-background text-foreground;
   }
+}
+
+/* Consistent, keyboard-visible focus across portal controls. */
+:where(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--brand-violet);
+  outline-offset: 2px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  color: hsl(var(--foreground));
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+.brand img {
+  display: block;
+  object-fit: contain;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+}
+.brand .brand-ph {
+  color: var(--brand-violet);
 }

@@ -38,4 +38,4 @@ SendcitoPH operates on behalf of customers using your upstream provider contract
 
 Client API provisioning is optional and administrator-only. Clients can send from the portal (when allowed), or use an admin-issued HTTP or TLS SMPP application. The client portal provides assigned connection details only, never upstream secrets. Existing API system IDs, environment variable names and database schema are retained for compatibility.
 
-The initial SendcitoPH wordmark and paper-plane icon are temporary branding until the owner supplies the intended logo reference.
+SendcitoPH branding uses an original violet fox/ribbon monogram inspired by the supplied reference, stored at `artifacts/sms-gateway/src/assets/sendcitoph-mark.png`. The white and royal-violet portal theme uses #6D28D9 (primary), #A855F7 (logo highlight), and #F7F5FC (background). The favicon is `artifacts/sms-gateway/public/favicon.png`.

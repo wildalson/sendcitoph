@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { ArrowRight, Eye, EyeOff, Send, Languages } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, Languages } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang } from "@/hooks/useLang";
+import Brand, { sendcitoMark } from "@/components/Brand";
 export function useText() {
   const { lang } = useLang();
   return (text: string) => text.split("|")[lang === "zh" ? 1 : 0] ?? text;
@@ -139,10 +140,7 @@ export default function Login() {
     <main className="access">
       <section>
         <header>
-          <strong>
-            <Send />
-            Sendcito<span>PH</span>
-          </strong>
+          <Brand />
           <button onClick={() => setLang(lang === "en" ? "zh" : "en")}>
             <Languages size={17} /> {lang === "en" ? "中文" : "English"}
           </button>
@@ -287,11 +285,7 @@ export default function Login() {
         </form>
       </section>
       <aside aria-hidden="true">
-        <div className="stars" />
-        <div className="planet" />
-        <i />
-        <i />
-        <i />
+        <img className="brand-art" src={sendcitoMark} alt="" />
       </aside>
     </main>
   );

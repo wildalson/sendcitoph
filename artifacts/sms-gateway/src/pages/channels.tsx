@@ -2,7 +2,7 @@ import { useListChannels } from "@workspace/api-client-react";
 import { Server, Wifi } from "lucide-react";
 
 const STATUS_STYLES: Record<string, string> = {
-  active: "bg-green-500/10 text-green-400 border-green-500/20",
+  active: "bg-green-500/10 text-green-700 border-green-500/20",
   inactive: "bg-muted/50 text-muted-foreground border-border",
   error: "bg-destructive/10 text-destructive border-destructive/20",
 };
@@ -39,13 +39,13 @@ export default function ChannelsPage() {
                 {ch.protocol === "SMPP" ? (
                   <Server className="w-4 h-4 text-primary mt-0.5 shrink-0" />
                 ) : (
-                  <Wifi className="w-4 h-4 text-blue-400 mt-0.5 shrink-0" />
+                  <Wifi className="w-4 h-4 text-blue-700 mt-0.5 shrink-0" />
                 )}
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-foreground truncate">{ch.name}</p>
                   <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
                     <span className={`text-xs px-1.5 py-0.5 rounded border font-medium ${
-                      ch.protocol === "SMPP" ? "bg-primary/10 text-primary border-primary/20" : "bg-blue-400/10 text-blue-400 border-blue-400/20"
+                      ch.protocol === "SMPP" ? "bg-primary/10 text-primary border-primary/20" : "bg-blue-400/10 text-blue-700 border-blue-400/20"
                     }`}>
                       {ch.protocol}
                     </span>

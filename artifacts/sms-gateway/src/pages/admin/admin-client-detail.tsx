@@ -16,8 +16,8 @@ const PERM_LABELS: Record<string, string> = {
 };
 
 const RESULT_STYLES: Record<string, string> = {
-  delivered: "bg-green-500/10 text-green-400",
-  failed: "bg-red-500/10 text-red-300",
+  delivered: "bg-green-500/10 text-green-700",
+  failed: "bg-red-500/10 text-red-700",
 };
 
 const RESULT_LABELS: Record<string, string> = {
@@ -161,7 +161,7 @@ export default function AdminClientDetail() {
               setBalanceAmount("");
               setBalanceNote("");
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-amber-500/30 text-amber-400 text-xs hover:bg-amber-500/10 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-amber-500/30 text-amber-700 text-xs hover:bg-amber-500/10 transition-colors"
           >
             <DollarSign className="w-3.5 h-3.5" />
             Recharge / Adjust Balance (PHP)
@@ -411,7 +411,7 @@ export default function AdminClientDetail() {
                   >
                     <td className="px-4 py-2">
                       <span
-                        className={`px-1.5 py-0.5 rounded capitalize ${b.type === "recharge" ? "bg-green-500/10 text-green-400" : "bg-blue-500/10 text-blue-400"}`}
+                        className={`px-1.5 py-0.5 rounded capitalize ${b.type === "recharge" ? "bg-green-500/10 text-green-700" : "bg-blue-500/10 text-blue-700"}`}
                       >
                         {b.type === "recharge" ? "Top-up" : "Charge"}
                       </span>
