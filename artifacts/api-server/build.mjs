@@ -11,7 +11,10 @@ globalThis.require = createRequire(import.meta.url);
 const artifactDir = path.dirname(fileURLToPath(import.meta.url));
 
 async function buildAll() {
-  const distDir = path.resolve(artifactDir, "dist");
+  // Pino embeds absolute output paths in the worker bundle. Build from the
+  // API directory so the deployed service can resolve workers in its own dist.
+  process.chdir(artifactDir);
+  const distDir = "dist";
   await rm(distDir, { recursive: true, force: true });
 
   await esbuild({
