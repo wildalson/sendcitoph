@@ -13,6 +13,7 @@ function getStoredLang(): Lang {
 type Translations = Record<string, Record<Lang, string>>;
 
 const T: Translations = {
+  integration: { en: "API connections", zh: "API 连接" },
   // Nav
   dashboard:        { en: "Dashboard",           zh: "仪表板" },
   workspace:        { en: "Workspace",            zh: "工作区" },

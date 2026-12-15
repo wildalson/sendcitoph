@@ -1,9 +1,11 @@
 import { can as permitted } from "@workspace/api-zod/permissions";
 import { Router } from "express";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { and, eq, desc, inArray, lte } from "drizzle-orm";
+import { and, eq, desc, inArray, lte, gte, sql } from "drizzle-orm";
 import {
   db,
+  a2pAccounts,
+  a2pRequests,
   studio,
   connections,
   jobs,
@@ -37,6 +39,13 @@ import {
   chargeDeliveredRecords,
 } from "../lib/delivery-charging";
 import { logger } from "../lib/logger";
+import {
+  A2pError,
+  allowedIp,
+  equalCredential,
+  integrationEnabled,
+  validateSubmit,
+} from "../lib/a2p-policy";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const router = Router();
@@ -285,6 +294,7 @@ async function enqueue(
   due: Date,
   flow = "",
   key = c.id,
+  integration = false,
 ) {
   check(
     user.status === "active" && permitted(user, "sendSms"),
@@ -294,10 +304,11 @@ async function enqueue(
     w.products.some((p) => p.id === c.product),
     "Choose a workspace",
   );
-  c =
-    user.role === "client" || sandboxOnly
-      ? managedCampaign(c, w.gateways, sandboxOnly)
-      : c;
+  if (!integration)
+    c =
+      user.role === "client" || sandboxOnly
+        ? managedCampaign(c, w.gateways, sandboxOnly)
+        : c;
   const result = plan(c, w.state, w.gateways, due);
   check(!result.error, result.error);
   check(
@@ -325,7 +336,7 @@ async function enqueue(
     task: task.id,
     due,
     status: "Scheduled",
-    data: { c, targets, flow },
+    data: { c, targets, flow, integration },
   });
   return task;
 }
@@ -333,6 +344,148 @@ export async function legacyQueue(user: User, c: Campaign, due: Date) {
   return db.transaction(async (tx) =>
     enqueue(tx, user, await workspace(tx, user), c, due),
   );
+}
+// Accept only after the task and idempotency record commit in one transaction.
+export async function queueA2p(
+  owner: number,
+  credentialHash: string,
+  protocol: "HTTP" | "SMPP",
+  ip: string,
+  recipient: unknown,
+  body: unknown,
+  requestKey: string | null,
+  receiptMode = 0,
+  requestedSender: unknown = "",
+) {
+  if (!integrationEnabled()) throw new A2pError(503, "Integration disabled");
+  const input = validateSubmit(recipient, body);
+  if (typeof requestedSender !== "string" || requestedSender.length > 16)
+    throw new A2pError(422, "Invalid sender ID");
+  const sender = requestedSender.trim();
+  const fingerprint = digest(JSON.stringify({ ...input, sender }));
+  return db.transaction(async (tx) => {
+    const [account] = await tx
+      .select()
+      .from(a2pAccounts)
+      .where(eq(a2pAccounts.owner, owner))
+      .for("update");
+    if (
+      !account?.enabled ||
+      !equalCredential(
+        protocol === "HTTP" ? account.httpHash : account.smppHash,
+        credentialHash,
+      ) ||
+      !allowedIp(account.allowedIps, ip, protocol === "SMPP")
+    )
+      throw new A2pError(403, "Integration not authorized");
+    const [user] = await tx
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, owner))
+      .for("update");
+    if (
+      !user ||
+      user.status !== "active" ||
+      user.role !== "client" ||
+      !permitted(user, "sendSms") ||
+      !permitted(user, "accessApiCredentials")
+    )
+      throw new A2pError(403, "Sending disabled");
+    if (requestKey) {
+      const [prior] = await tx
+        .select()
+        .from(a2pRequests)
+        .where(
+          and(
+            eq(a2pRequests.owner, owner),
+            eq(a2pRequests.requestKey, requestKey),
+          ),
+        );
+      if (prior) {
+        if (prior.fingerprint !== fingerprint)
+          throw new A2pError(
+            409,
+            "Idempotency key reused with different message",
+          );
+        return { messageId: prior.id, duplicate: true };
+      }
+    }
+    const [recent] = await tx
+      .select({ count: sql<number>`count(*)` })
+      .from(a2pRequests)
+      .where(
+        and(
+          eq(a2pRequests.owner, owner),
+          gte(a2pRequests.createdAt, new Date(Date.now() - 1000)),
+        ),
+      );
+    if (Number(recent.count) >= account.tps)
+      throw new A2pError(429, "Submission rate exceeded");
+    const [pending] = await tx
+      .select({ count: sql<number>`count(*)` })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.owner, owner),
+          inArray(jobs.status, ["Scheduled", "Sending"]),
+        ),
+      );
+    if (Number(pending.count) >= 100)
+      throw new A2pError(429, "Queue limit reached");
+    if (!sandboxOnly) {
+      // A conservative admission guard, not a cross-channel credit reservation.
+      const [exposure] = await tx
+        .select({
+          amount: sql<string>`coalesce(sum(case when ${messageRecordsTable.sendResult} in ('submitted','unknown') then greatest(${messageRecordsTable.cost},${user.smsRate}::numeric) when ${messageRecordsTable.id} is null and ${jobs.status} in ('Scheduled','Sending','Failed') then ${user.smsRate}::numeric else 0 end),0)`,
+        })
+        .from(a2pRequests)
+        .leftJoin(jobs, eq(jobs.id, a2pRequests.id))
+        .leftJoin(
+          messageRecordsTable,
+          eq(messageRecordsTable.taskId, a2pRequests.task),
+        )
+        .where(eq(a2pRequests.owner, owner));
+      if (Number(user.balance) < Number(exposure.amount) + Number(user.smsRate))
+        throw new A2pError(402, "Insufficient available credit");
+    }
+    const w = await workspace(tx, user);
+    if (sender)
+      w.gateways = w.gateways.filter(
+        (g) => g.id === "test" || g.sender === sender,
+      );
+    if (!sandboxOnly && !w.gateways.some((g) => g.enabled && g.id !== "test"))
+      throw new A2pError(422, "No live route configured");
+    const id = randomUUID();
+    const c: Campaign = {
+      id,
+      name: "A2P " + protocol,
+      product: account.product,
+      body: input.body,
+      lists: [],
+      numbers: input.number,
+      gateway: sandboxOnly ? "test" : "priority",
+      sender,
+      consent: true,
+    };
+    // Integration credentials attest recipient authorization. Existing pending/blocked contacts still fail plan().
+    const planned = plan(c, w.state, w.gateways);
+    if (planned.error) throw new A2pError(422, planned.error);
+    if (!w.products.some((p) => p.id === account.product))
+      throw new A2pError(422, "Workspace unavailable");
+    const task = await enqueue(tx, user, w, c, new Date(), "", id, true);
+    await tx
+      .insert(a2pRequests)
+      .values({
+        id,
+        owner,
+        task: task.id,
+        requestKey,
+        fingerprint,
+        protocol,
+        receiptMode,
+      });
+    return { messageId: id, duplicate: false };
+  });
 }
 async function archive(
   tx: Tx,
@@ -751,7 +904,7 @@ async function submit(m: Message, w: Workspace, user: User) {
               appId: credentials.app,
             },
             [input],
-          ).catch(() => []);
+          );
     if (!result) continue;
     if (result.status === "submitted") return { route, ...result };
     if (
@@ -764,10 +917,11 @@ async function submit(m: Message, w: Workspace, user: User) {
 }
 
 async function dispatch(job: typeof jobs.$inferSelect) {
-  const { c, targets, flow } = job.data as {
+  const { c, targets, flow, integration } = job.data as {
     c: Campaign;
     targets: { number: string; known: boolean }[];
     flow: string;
+    integration?: boolean;
   };
   let failed = 0;
   for (const target of targets) {
@@ -776,10 +930,17 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       .from(usersTable)
       .where(eq(usersTable.id, job.owner));
     const w = await db.transaction((tx) => workspace(tx, user));
+    const [integrationAccount] = integration
+      ? await db
+          .select()
+          .from(a2pAccounts)
+          .where(eq(a2pAccounts.owner, job.owner))
+      : [];
     // A queued Sandbox campaign stays simulated even if an operator later assigns a live gateway.
     const simulate = sandboxOnly || c.gateway === "test";
-    const current =
-      user.role === "client"
+    const current = integration
+      ? { ...c, gateway: simulate ? "test" : "priority", consent: true }
+      : user.role === "client"
         ? {
             ...c,
             gateway: simulate ? "test" : "priority",
@@ -797,7 +958,9 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         consent: current.consent && !target.known,
       },
       w.state,
-      w.gateways,
+      integration && c.sender
+        ? w.gateways.filter((g) => g.id === "test" || g.sender === c.sender)
+        : w.gateways,
     );
     const m = result.messages[0];
     let status: "submitted" | "failed" | "simulated" | "unknown" = "failed";
@@ -807,6 +970,10 @@ async function dispatch(job: typeof jobs.$inferSelect) {
     try {
       check(
         user.status === "active" &&
+          (!integration ||
+            (integrationEnabled() &&
+              integrationAccount?.enabled &&
+              permitted(user, "accessApiCredentials"))) &&
           permitted(user, "sendSms") &&
           (targets.length === 1 || permitted(user, "sendBulkSms")) &&
           w.products.some((p) => p.id === c.product),

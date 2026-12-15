@@ -18,7 +18,10 @@ app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  res.setHeader(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=()",
+  );
   next();
 });
 
@@ -41,24 +44,26 @@ app.use(
     },
   }),
 );
-app.use(cors({
-  origin(origin, callback) {
-    if (!origin) {
-      callback(null, true);
-      return;
-    }
-    if (allowedOrigins.length === 0) {
-      callback(new Error("CORS: ALLOWED_ORIGINS is not configured"));
-      return;
-    }
-    if (allowedOrigins.includes(origin)) {
-      callback(null, true);
-      return;
-    }
-    callback(null, false);
-  },
-}));
-app.use("/api/studio",express.json({limit:"16mb"}));
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+      if (allowedOrigins.length === 0) {
+        callback(new Error("CORS: ALLOWED_ORIGINS is not configured"));
+        return;
+      }
+      if (allowedOrigins.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+  }),
+);
+app.use("/api/studio", express.json({ limit: "16mb" }));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use((req, _res, next) => {
@@ -66,13 +71,26 @@ app.use((req, _res, next) => {
   next();
 });
 
-app.use(rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 200,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: "Too many requests, please try again later." },
-}));
+app.use(
+  "/api/v1",
+  rateLimit({
+    windowMs: 60_000,
+    max: 1200,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Integration request limit exceeded" },
+  }),
+);
+app.use(
+  rateLimit({
+    skip: (req) => req.path.startsWith("/api/v1/"),
+    windowMs: 15 * 60 * 1000,
+    max: 200,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "Too many requests, please try again later." },
+  }),
+);
 
 app.use("/api", router);
 

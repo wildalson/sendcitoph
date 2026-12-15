@@ -21,6 +21,7 @@ import {
   CheckCircle,
   AlertCircle,
   Languages,
+  Server,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import StudioNav from "./StudioNav";
@@ -36,6 +37,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
   const NAV_ITEMS = [
     { key: "dashboard", href: "/", icon: LayoutDashboard },
+    { key: "integration", href: "/integration", icon: Server },
     { key: "workspace", href: "/workspaces", icon: Layers },
     { key: "smsSend", href: "/tasks", icon: Send },
     { key: "smsRecords", href: "/records", icon: MessageSquare },
@@ -43,7 +45,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     { key: "finance", href: "/billing", icon: DollarSign },
   ].filter(
     (item) =>
-      !["smsRecords", "statistics"].includes(item.key) ||
+      item.key === "integration" ? !!user && can(user,"accessApiCredentials") : !["smsRecords", "statistics"].includes(item.key) ||
       (!!user && can(user, "viewDeliveryReports")),
   );
 

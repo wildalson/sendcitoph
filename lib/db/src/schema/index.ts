@@ -8,3 +8,5 @@ export * from "./login_audit";
 export * from "./otp_codes";
 
 export * from "./studio";
+
+export * from "./a2p";

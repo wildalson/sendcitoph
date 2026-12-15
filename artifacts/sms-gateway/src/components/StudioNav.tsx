@@ -58,7 +58,7 @@ export default function StudioNav() {
   return (
     <nav className="studioNav">
       {sections
-        .filter(([id]) => user && visibleToClient(id, user))
+        .filter(([id]) => ["compose", "contacts", "reports", "help", "settings"].includes(id) && user && visibleToClient(id, user))
         .map(([id, title, Icon]) => (
           <Link
             key={id}

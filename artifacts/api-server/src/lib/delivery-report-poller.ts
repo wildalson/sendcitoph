@@ -10,6 +10,7 @@ import { and, eq, gte } from "drizzle-orm";
 import { open } from "./vault";
 import { gatewaySchema } from "@workspace/api-zod/studio";
 import { logger } from "./logger";
+import { queryMessagesOverSmpp } from "./smpp-client";
 import { fetchLaafficReports } from "./laaffic-reports";
 import {
   chargeDeliveredRecords,
@@ -25,11 +26,13 @@ export async function pollDeliveryReports() {
   running = true;
 
   try {
+    if (process.env.ORBIT_SANDBOX_ONLY === "true") return;
     const lookback = new Date(Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
     const rows = await db
       .select({
         record: messageRecordsTable,
         gateway: details.gateway,
+        sender: details.sender,
         connection: connections,
         owner: usersTable.id,
         appId: usersTable.httpApiKey,
@@ -58,8 +61,9 @@ export async function pollDeliveryReports() {
         row.gateway !== "account" &&
         (!row.connection ||
           row.connection.owner !== row.owner ||
-          gatewaySchema.safeParse(row.connection.data).data?.protocol !==
-            "Laaffic")
+          !["Laaffic", "SMPP"].includes(
+            gatewaySchema.safeParse(row.connection.data).data?.protocol ?? "",
+          ))
       )
         continue;
       const key = `${row.owner}:${row.gateway ?? "account"}`;
@@ -79,11 +83,40 @@ export async function pollDeliveryReports() {
         const appId = secret?.app ?? first.appId;
         const apiKey = secret?.key ?? first.apiKey;
         const apiSecret = secret?.password ?? first.apiSecret;
-        if (!appId || !apiKey || !apiSecret) continue;
-        reports = await fetchLaafficReports(
-          { appId, apiKey, apiSecret },
-          group.map((r) => r.record.messageId),
-        );
+        const gateway = first.connection
+          ? gatewaySchema.parse(first.connection.data)
+          : null;
+        if (gateway?.protocol === "SMPP") {
+          if (
+            !apiKey ||
+            !apiSecret ||
+            !(process.env.ORBIT_GATEWAY_HOSTS || "")
+              .split(",")
+              .includes(`${gateway.host}:${gateway.port}`)
+          )
+            continue;
+          reports = await queryMessagesOverSmpp(
+            {
+              host: gateway.host,
+              port: gateway.port,
+              systemId: apiKey,
+              password: apiSecret,
+              appId,
+            },
+            group
+              .slice(0, 50)
+              .map((r) => ({
+                messageId: r.record.messageId,
+                senderId: r.sender ?? "",
+              })),
+          );
+        } else {
+          if (!appId || !apiKey || !apiSecret) continue;
+          reports = await fetchLaafficReports(
+            { appId, apiKey, apiSecret },
+            group.map((r) => r.record.messageId),
+          );
+        }
       } catch {
         logger.warn(
           { gateway: first.gateway ?? "account", owner: first.owner },

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
+import { IntegrationAdmin } from "@/pages/integration";
 import { useAuth } from "@/hooks/useAuth";
 import { ArrowLeft, Save, DollarSign, X, Server } from "lucide-react";
 
@@ -171,6 +172,7 @@ export default function AdminClientDetail() {
         </div>
       </div>
 
+      <IntegrationAdmin clientId={id} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Account info */}
         <div className="bg-card border border-card-border rounded-lg p-5">

@@ -71,7 +71,10 @@ function connect(credentials: SmppCredentials): Promise<any> {
   );
 }
 
-function bindTransceiver(session: any, credentials: SmppCredentials): Promise<void> {
+function bindTransceiver(
+  session: any,
+  credentials: SmppCredentials,
+): Promise<void> {
   return runWithTimeout(
     new Promise((resolve, reject) => {
       session.bind_transceiver(
@@ -116,9 +119,18 @@ function submitSm(
           short_message: input.content,
         },
         (pdu: any) => {
-          const messageId =
-            pdu.message_id || pdu.messageId || `smpp-${Date.now()}`;
+          const messageId = pdu.message_id || pdu.messageId || "";
 
+          if (pdu.command_status === 0 && !messageId) {
+            resolve({
+              recipient: input.recipient,
+              status: "failed",
+              messageId: "",
+              error:
+                "SMPP accepted without a provider message ID; outcome unknown",
+            });
+            return;
+          }
           if (pdu.command_status === 0) {
             resolve({
               recipient: input.recipient,
@@ -141,7 +153,9 @@ function submitSm(
   );
 }
 
-function mapMessageState(messageState: number | undefined): QueryMessageResult["sendResult"] | null {
+function mapMessageState(
+  messageState: number | undefined,
+): QueryMessageResult["sendResult"] | null {
   switch (messageState) {
     case smpp.MESSAGE_STATE?.DELIVERED:
     case 2:
@@ -199,8 +213,12 @@ function querySm(
                 : sendResult === "delivered"
                   ? new Date()
                   : null,
-            failReason: sendResult === "failed" ? `SMPP message state ${pdu.message_state}` : null,
-            messageState: typeof pdu.message_state === "number" ? pdu.message_state : null,
+            failReason:
+              sendResult === "failed"
+                ? `SMPP message state ${pdu.message_state}`
+                : null,
+            messageState:
+              typeof pdu.message_state === "number" ? pdu.message_state : null,
           });
         },
       );
