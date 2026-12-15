@@ -23,7 +23,8 @@
     "jose": "^6.2.3",
     "pino": "^9",
     "pino-http": "^10",
-    "smpp": "0.6.0-rc.4"
+    "smpp": "0.6.0-rc.4",
+    "otpauth": "^9.6.0"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

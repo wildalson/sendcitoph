@@ -1,0 +1,1153 @@
+import { can as permitted } from "@workspace/api-zod/permissions";
+import { Router } from "express";
+import { randomUUID, timingSafeEqual } from "node:crypto";
+import { and, eq, desc, inArray, lte } from "drizzle-orm";
+import {
+  db,
+  studio,
+  connections,
+  jobs,
+  archives,
+  events,
+  details,
+  inboundMessages,
+  loginAuditTable,
+  productsTable,
+  tasksTable,
+  usersTable,
+  messageRecordsTable,
+  type User,
+} from "@workspace/db";
+import {
+  campaign,
+  gatewaySchema,
+  managedCampaign,
+  phone,
+  plan,
+  stateSchema,
+  type Campaign,
+  type State,
+  type Gateway,
+} from "@workspace/api-zod/studio";
+import { open, seal, digest } from "../lib/vault";
+import { sendMessagesOverLaafficHttp } from "../lib/laaffic-reports";
+import { sendMessagesOverSmpp } from "../lib/smpp-client";
+import {
+  refreshTaskCounters,
+  chargeDeliveredRecords,
+} from "../lib/delivery-charging";
+import { logger } from "../lib/logger";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+const router = Router();
+const sandboxOnly = process.env.ORBIT_SANDBOX_ONLY === "true";
+class InputError extends Error {}
+function check(value: unknown, message: string): asserts value {
+  if (!value) throw new InputError(message);
+}
+class Forbidden extends Error {}
+function requireAccess(allowed: boolean) {
+  if (!allowed)
+    throw new Forbidden("This action requires additional permissions.");
+}
+async function resolveOwner(actor: User, target: unknown) {
+  if (target === undefined) return actor;
+  requireAccess(actor.role === "admin");
+  const id = Number(target);
+  if (!Number.isSafeInteger(id) || id <= 0) return undefined;
+  const [client] = await db
+    .select()
+    .from(usersTable)
+    .where(and(eq(usersTable.id, id), eq(usersTable.role, "client")));
+  return client;
+}
+async function workspace(tx: Tx, user: User) {
+  const owner = user.id;
+  await tx
+    .insert(studio)
+    .values({ owner, revision: 0, data: {} })
+    .onConflictDoNothing();
+  const [row] = await tx
+    .select()
+    .from(studio)
+    .where(eq(studio.owner, owner))
+    .for("update");
+  const saved = await tx
+    .select()
+    .from(connections)
+    .where(eq(connections.owner, owner));
+  const gateways = saved.map((g) => gatewaySchema.parse(g.data));
+  const base: Gateway = {
+    id: "test",
+    name: "Sandbox",
+    host: "",
+    port: 443,
+    protocol: "Laaffic",
+    countries: "ALL",
+    rate: 0,
+    sender: "",
+    priority: 100,
+    enabled: true,
+  };
+  if (user.httpApiKey && user.smppSystemId && user.smppPassword)
+    gateways.push({
+      ...base,
+      id: "account",
+      name: "Account · Laaffic",
+      rate: Number(user.smsRate),
+    });
+  gateways.push(base);
+  const products = await tx
+    .select()
+    .from(productsTable)
+    .where(eq(productsTable.userId, owner));
+  return {
+    state: stateSchema.parse(row.data),
+    revision: row.revision,
+    products,
+    gateways,
+    saved,
+  };
+}
+type Workspace = Awaited<ReturnType<typeof workspace>>;
+async function ledger(tx: Tx, w: Workspace) {
+  const rows = await tx
+    .select({
+      record: messageRecordsTable,
+      task: tasksTable.name,
+      body: tasksTable.messageContent,
+      sender: tasksTable.senderId,
+      detail: details,
+    })
+    .from(messageRecordsTable)
+    .innerJoin(tasksTable, eq(tasksTable.id, messageRecordsTable.taskId))
+    .leftJoin(details, eq(details.record, messageRecordsTable.id))
+    .where(
+      inArray(
+        tasksTable.productId,
+        w.products.map((p) => p.id),
+      ),
+    )
+    .orderBy(desc(messageRecordsTable.id));
+  return rows.map(({ record, task, body, sender, detail }) => ({
+    ...record,
+    task,
+    content: body,
+    sender,
+    gateway: "account",
+    estimate: record.cost,
+    ...detail,
+  }));
+}
+router.get("/studio", async (req, res) => {
+  const actor: User = (req as any).user;
+  if (req.query.client !== undefined && actor.role !== "admin") {
+    res.sendStatus(403);
+    return;
+  }
+  const user = await resolveOwner(actor, req.query.client);
+  if (!user) {
+    res.sendStatus(404);
+    return;
+  }
+  const owner = user.id;
+  const admin = actor.role === "admin";
+  res.json(
+    await db.transaction(async (tx) => {
+      const w = await workspace(tx, user);
+      const history = await tx
+        .select({ task: tasksTable, job: jobs })
+        .from(tasksTable)
+        .leftJoin(jobs, eq(jobs.task, tasksTable.id))
+        .where(
+          inArray(
+            tasksTable.productId,
+            w.products.map((p) => p.id),
+          ),
+        )
+        .orderBy(desc(tasksTable.id));
+      const files = await tx
+        .select({
+          id: archives.id,
+          name: archives.name,
+          created: archives.created,
+          kind: archives.kind,
+          digest: archives.digest,
+        })
+        .from(archives)
+        .where(eq(archives.owner, owner))
+        .orderBy(desc(archives.id));
+      const audit = await tx
+        .select()
+        .from(events)
+        .where(eq(events.owner, owner))
+        .orderBy(desc(events.id))
+        .limit(100);
+      const logins = await tx
+        .select()
+        .from(loginAuditTable)
+        .where(eq(loginAuditTable.userId, owner))
+        .orderBy(desc(loginAuditTable.id))
+        .limit(50);
+      return {
+        ...w,
+        saved: undefined,
+        admin,
+        sandboxOnly,
+        reportsAllowed: admin || permitted(user, "viewDeliveryReports"),
+        clientName: user.username,
+        state: admin
+          ? w.state
+          : {
+              ...w.state,
+              rates: [],
+              invoices: [],
+              senders: [],
+              backupTime: "",
+            },
+        assignedSenders: admin
+          ? []
+          : w.state.senders
+              .filter((sender) => sender.status === "Approved")
+              .map(({ notes, reference, ...sender }) => ({
+                ...sender,
+                notes: "",
+                reference: "",
+              })),
+        products: w.products.map(({ id, name }) => ({ id, name })),
+        gateways: admin
+          ? w.gateways
+          : w.gateways.map((g) => ({
+              ...g,
+              host: "",
+              port: 443,
+              name:
+                g.id === "test"
+                  ? "Sandbox"
+                  : g.id === "account"
+                    ? "Assigned route"
+                    : `Assigned route ${w.gateways.indexOf(g) + 1}`,
+              rate: g.id === "test" ? 0 : Number(user.smsRate),
+            })),
+        history:
+          admin || permitted(user, "viewDeliveryReports")
+            ? history
+            : history.map(({ task, job }) => ({
+                task: { ...task, deliveredCount: 0, failedCount: 0 },
+                job,
+              })),
+        files: admin
+          ? files
+          : files.filter(
+              (f) =>
+                f.kind === "Snapshot" && permitted(user, "viewDeliveryReports"),
+            ),
+        audit: admin ? audit : [],
+        logins,
+        records:
+          admin || permitted(user, "viewDeliveryReports")
+            ? (await ledger(tx, w)).map((row) =>
+                admin ? row : { ...row, estimate: row.cost },
+              )
+            : [],
+        exportAllowed: admin || permitted(user, "exportReports"),
+        uploadAllowed: permitted(user, "uploadContacts"),
+      };
+    }),
+  );
+});
+function verifyHost(g: Gateway) {
+  if (g.protocol === "Laaffic") return;
+  const host =
+    g.protocol === "HTTPS"
+      ? new URL(g.host)
+      : new URL("smpp://" + g.host + ":" + g.port);
+  check(
+    !host.username &&
+      !host.password &&
+      !host.search &&
+      !host.hash &&
+      (g.protocol === "HTTPS"
+        ? host.protocol === "https:"
+        : host.hostname === g.host),
+    "Invalid endpoint",
+  );
+  check(
+    (process.env.ORBIT_GATEWAY_HOSTS || "").split(",").includes(host.host),
+    "Administrator must allow this host and port in ORBIT_GATEWAY_HOSTS",
+  );
+}
+async function enqueue(
+  tx: Tx,
+  user: User,
+  w: Workspace,
+  c: Campaign,
+  due: Date,
+  flow = "",
+  key = c.id,
+) {
+  check(
+    user.status === "active" && permitted(user, "sendSms"),
+    "Sending disabled",
+  );
+  check(
+    w.products.some((p) => p.id === c.product),
+    "Choose a workspace",
+  );
+  c =
+    user.role === "client" || sandboxOnly
+      ? managedCampaign(c, w.gateways, sandboxOnly)
+      : c;
+  const result = plan(c, w.state, w.gateways, due);
+  check(!result.error, result.error);
+  check(
+    result.messages.length === 1 || permitted(user, "sendBulkSms"),
+    "Bulk sending disabled",
+  );
+  const [task] = await tx
+    .insert(tasksTable)
+    .values({
+      productId: c.product,
+      name: c.name,
+      messageContent: c.body,
+      senderId: c.sender,
+      totalRecipients: result.messages.length,
+      scheduledAt: due,
+    })
+    .returning();
+  const targets = result.messages.map((m) => ({
+    number: m.recipient,
+    known: m.known,
+  }));
+  await tx.insert(jobs).values({
+    id: key,
+    owner: user.id,
+    task: task.id,
+    due,
+    status: "Scheduled",
+    data: { c, targets, flow },
+  });
+  return task;
+}
+export async function legacyQueue(user: User, c: Campaign, due: Date) {
+  return db.transaction(async (tx) =>
+    enqueue(tx, user, await workspace(tx, user), c, due),
+  );
+}
+async function archive(
+  tx: Tx,
+  owner: number,
+  kind: string,
+  name: string,
+  data: unknown,
+) {
+  const payload = seal({ owner, kind, data });
+  const [row] = await tx
+    .insert(archives)
+    .values({ owner, kind, name, payload, digest: digest(payload) })
+    .returning();
+  check(
+    digest(row.payload) === row.digest && open(row.payload).owner === owner,
+    "Verification failed",
+  );
+}
+async function automate(
+  tx: Tx,
+  user: User,
+  w: Workspace,
+  flow: State["flows"][number],
+  numbers: string[],
+  key: string,
+) {
+  if (!numbers.length) return;
+  try {
+    await enqueue(
+      tx,
+      user,
+      w,
+      { ...flow, lists: [], numbers: numbers.join(","), consent: false },
+      new Date(),
+      flow.id,
+      key,
+    );
+  } catch (e) {
+    if (!(e instanceof InputError)) throw e;
+    await tx
+      .insert(events)
+      .values({ owner: user.id, action: flow.name + " · " + e.message });
+  }
+}
+router.post("/studio", async (req, res) => {
+  const actor: User = (req as any).user;
+  const admin = actor.role === "admin";
+  const { action, revision, data, id, name, client } = req.body;
+  try {
+    const user = await resolveOwner(actor, client);
+    if (!user) {
+      res.sendStatus(404);
+      return;
+    }
+    const owner = user.id;
+    requireAccess(
+      admin || !["Gateway", "Backup", "Restore", "Inspect"].includes(action),
+    );
+    requireAccess(
+      client === undefined ||
+        [
+          "Save",
+          "Gateway",
+          "Pause",
+          "Resume",
+          "Reschedule",
+          "Cancel",
+          "Backup",
+          "Restore",
+          "Inspect",
+          "Download",
+          "Snapshot",
+        ].includes(action),
+    );
+    const result = await db.transaction(async (tx) => {
+      const w = await workspace(tx, user);
+      check(w.revision === revision, "Workspace changed. Refresh and retry.");
+      let state = w.state;
+      let description = action;
+      switch (action) {
+        case "Save": {
+          state = stateSchema.parse(data);
+          if (!admin) {
+            requireAccess(
+              !state.rates.length &&
+                !state.invoices.length &&
+                !state.backupTime,
+            );
+            requireAccess(!state.senders.length);
+            requireAccess(
+              permitted(user, "manageAutomation") ||
+                JSON.stringify(state.flows) === JSON.stringify(w.state.flows),
+            );
+            state = {
+              ...state,
+              senders: w.state.senders,
+              rates: w.state.rates,
+              invoices: w.state.invoices,
+              backupTime: w.state.backupTime,
+            };
+          }
+          const old = new Map(w.state.contacts.map((c) => [c.phone, c]));
+          const newContacts = state.contacts.filter(
+            (c) => !old.has(c.phone),
+          ).length;
+          requireAccess(
+            admin ||
+              permitted(user, "uploadContacts") ||
+              (newContacts <= 1 && !req.body.importContacts),
+          );
+          const added = state.contacts.filter(
+            (c) =>
+              c.consent === "Subscribed" &&
+              old.get(c.phone)?.consent !== "Subscribed",
+          );
+          for (const flow of state.flows.filter(
+            (f) =>
+              permitted(user, "manageAutomation") &&
+              f.enabled &&
+              f.trigger === "Opt-in",
+          )) {
+            await automate(
+              tx,
+              user,
+              { ...w, state },
+              flow,
+              added
+                .filter(
+                  (c) =>
+                    !flow.lists.length ||
+                    c.lists.some((l) => flow.lists.includes(l)),
+                )
+                .map((c) => c.phone),
+              randomUUID(),
+            );
+          }
+          description =
+            "Updated " +
+            Object.keys(state)
+              .filter(
+                (k) =>
+                  JSON.stringify(state[k as keyof State]) !==
+                  JSON.stringify(w.state[k as keyof State]),
+              )
+              .join(", ");
+          break;
+        }
+        case "Gateway": {
+          const g = gatewaySchema.parse(data);
+          verifyHost(g);
+          const existing = w.saved.find((x) => x.id === g.id);
+          const credentials = req.body.credentials;
+          if (credentials)
+            check(
+              typeof credentials.key === "string" &&
+                credentials.key.length > 0 &&
+                typeof credentials.password === "string" &&
+                credentials.password.length > 0 &&
+                (g.protocol !== "Laaffic" || credentials.app),
+              "Missing credentials",
+            );
+          const secret = credentials ? seal(credentials) : existing?.secret;
+          check(secret, "Missing credentials");
+          if (existing) {
+            const previous = gatewaySchema.parse(existing.data);
+            check(
+              credentials ||
+                (previous.host === g.host &&
+                  previous.port === g.port &&
+                  previous.protocol === g.protocol),
+              "Enter credentials again for a different endpoint",
+            );
+            await tx
+              .update(connections)
+              .set({ data: g, secret })
+              .where(eq(connections.id, g.id));
+          } else
+            await tx
+              .insert(connections)
+              .values({ id: g.id, owner, data: g, secret });
+          break;
+        }
+        case "Queue": {
+          requireAccess(permitted(user, "sendSms"));
+          const c = campaign.parse(data);
+          const due = req.body.due ? new Date(req.body.due) : new Date();
+          check(
+            !req.body.due || due.getTime() > Date.now(),
+            "Choose a future time",
+          );
+          await enqueue(tx, user, w, c, due);
+          state.drafts = state.drafts.filter((d) => d.id !== c.id);
+          break;
+        }
+        case "Cancel":
+        case "Reschedule": {
+          const cancel = action === "Cancel";
+          requireAccess(cancel || admin || permitted(user, "sendSms"));
+          const due = cancel ? undefined : new Date(req.body.due);
+          check(cancel || due!.getTime() > Date.now(), "Choose a future time");
+          const [changed] = await tx
+            .update(jobs)
+            .set(cancel ? { status: "Cancelled" } : { due })
+            .where(
+              and(
+                eq(jobs.id, id),
+                eq(jobs.owner, owner),
+                inArray(jobs.status, ["Scheduled", "Paused"]),
+              ),
+            )
+            .returning();
+          check(changed, "Queue status changed");
+          await tx
+            .update(tasksTable)
+            .set(cancel ? { status: "cancelled" } : { scheduledAt: due })
+            .where(eq(tasksTable.id, changed.task));
+          break;
+        }
+        case "Pause":
+        case "Resume": {
+          requireAccess(
+            admin || permitted(user, "sendSms") || action === "Pause",
+          );
+          const pause = action === "Pause";
+          const [changed] = await tx
+            .update(jobs)
+            .set({ status: pause ? "Paused" : "Scheduled" })
+            .where(
+              and(
+                eq(jobs.id, id),
+                eq(jobs.owner, owner),
+                eq(jobs.status, pause ? "Scheduled" : "Paused"),
+              ),
+            )
+            .returning();
+          check(changed, "Queue status changed");
+          break;
+        }
+        case "Backup":
+          await archive(tx, owner, action, name || "Manual", {
+            state,
+            saved: w.saved,
+          });
+          break;
+        case "Snapshot": {
+          requireAccess(admin || permitted(user, "viewDeliveryReports"));
+          const ids = new Set(req.body.ids);
+          await archive(
+            tx,
+            owner,
+            action,
+            name || "Report",
+            (await ledger(tx, w)).filter((r) => ids.has(r.id)),
+          );
+          break;
+        }
+        case "Download":
+        case "Restore":
+        case "Inspect": {
+          const file =
+            req.body.file ??
+            (
+              await tx
+                .select()
+                .from(archives)
+                .where(and(eq(archives.owner, owner), eq(archives.id, id)))
+            )[0];
+          check(
+            file && digest(file.payload) === file.digest,
+            "Invalid checksum",
+          );
+          const bundle = open(file.payload);
+          check(
+            bundle.owner === owner && bundle.kind === file.kind,
+            "Invalid archive",
+          );
+          if (file.kind === "Snapshot") {
+            requireAccess(admin || permitted(user, "viewDeliveryReports"));
+            return admin
+              ? bundle.data
+              : bundle.data.map((row: any) => ({ ...row, estimate: row.cost }));
+          }
+          requireAccess(admin);
+          if (action === "Download") return file;
+          if (action === "Inspect") return bundle.data.state;
+          const pending = await tx
+            .select()
+            .from(jobs)
+            .where(
+              and(
+                eq(jobs.owner, owner),
+                inArray(jobs.status, ["Sending", "Scheduled"]),
+              ),
+            );
+          check(
+            !pending.length,
+            "Pause queued campaigns and wait for active sends first",
+          );
+          await archive(tx, owner, "Backup", "Before restore", {
+            state,
+            saved: w.saved,
+          });
+          state = stateSchema.parse(bundle.data.state);
+          state.flows.forEach((f) => (f.enabled = false));
+          const protectedNumbers = w.state.contacts.filter(
+            (r) => r.consent !== "Subscribed",
+          );
+          const retained = new Set(protectedNumbers.map((c) => c.phone));
+          state.contacts = [
+            ...state.contacts.filter((r) => !retained.has(r.phone)),
+            ...protectedNumbers,
+          ];
+          state.lists = Array.from(
+            new Set([
+              ...state.lists,
+              ...protectedNumbers.flatMap((c) => c.lists),
+            ]),
+          );
+          await tx.delete(connections).where(eq(connections.owner, owner));
+          for (const g of bundle.data.saved)
+            await tx.insert(connections).values(g);
+          break;
+        }
+        default:
+          throw new InputError("Unknown action");
+      }
+      await tx
+        .update(studio)
+        .set({ revision: revision + 1, data: state })
+        .where(eq(studio.owner, owner));
+      await tx.insert(events).values({
+        owner,
+        action:
+          client === undefined
+            ? description
+            : `Admin ${actor.username} · ${description}`,
+      });
+      return { ok: true };
+    });
+    res.json(result);
+  } catch (e: any) {
+    res.status(e instanceof Forbidden ? 403 : 400).json({
+      error:
+        e instanceof InputError || e instanceof Forbidden
+          ? e.message
+          : e.issues?.[0]
+            ? e.issues[0].path.join(".") + " · " + e.issues[0].message
+            : "Could not save. Check for duplicates or invalid values.",
+    });
+  }
+});
+
+type Message = ReturnType<typeof plan>["messages"][number];
+async function submit(m: Message, w: Workspace, user: User) {
+  for (const route of m.routes) {
+    const { g, sender } = route;
+    if (sandboxOnly && g.id !== "test") continue;
+    if (g.id === "test")
+      return {
+        route,
+        messageId: "test-" + randomUUID(),
+        status: "simulated" as const,
+      };
+    verifyHost(g);
+    const credentials =
+      g.id === "account"
+        ? {
+            app: user.httpApiKey,
+            key: user.smppSystemId,
+            password: user.smppPassword,
+          }
+        : open(w.saved.find((x) => x.id === g.id)!.secret);
+    const input = {
+      recipient: m.recipient.replace(/^\+/, ""),
+      content: m.content,
+      senderId: sender,
+    };
+    if (g.protocol === "HTTPS") {
+      const response = await fetch(g.host, {
+        method: "POST",
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+        headers: {
+          "Content-Type": "application/json",
+          "X-API-Key": credentials.key,
+          Authorization: "Bearer " + credentials.password,
+        },
+        body: JSON.stringify({ ...input, appId: credentials.app }),
+      });
+      if ([401, 403, 429].includes(response.status)) continue;
+      const data = (await response.json()) as { messageId?: string };
+      if (!response.ok || !data.messageId)
+        throw Error("Unknown provider outcome");
+      return {
+        route,
+        messageId: String(data.messageId),
+        status: "submitted" as const,
+      };
+    }
+    const [result] =
+      g.protocol === "Laaffic"
+        ? await sendMessagesOverLaafficHttp(
+            {
+              appId: credentials.app,
+              apiKey: credentials.key,
+              apiSecret: credentials.password,
+            },
+            [input],
+          )
+        : await sendMessagesOverSmpp(
+            {
+              host: g.host,
+              port: g.port,
+              systemId: credentials.key,
+              password: credentials.password,
+              appId: credentials.app,
+            },
+            [input],
+          ).catch(() => []);
+    if (!result) continue;
+    if (result.status === "submitted") return { route, ...result };
+    if (
+      !result.error?.startsWith("SMPP submit failed with status") &&
+      !result.error?.startsWith("Laaffic HTTP send failed with status 429")
+    )
+      throw Error("Confirm outcome with provider");
+  }
+  throw new InputError("No route accepted submission");
+}
+
+async function dispatch(job: typeof jobs.$inferSelect) {
+  const { c, targets, flow } = job.data as {
+    c: Campaign;
+    targets: { number: string; known: boolean }[];
+    flow: string;
+  };
+  let failed = 0;
+  for (const target of targets) {
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, job.owner));
+    const w = await db.transaction((tx) => workspace(tx, user));
+    // A queued Sandbox campaign stays simulated even if an operator later assigns a live gateway.
+    const simulate = sandboxOnly || c.gateway === "test";
+    const current =
+      user.role === "client"
+        ? {
+            ...c,
+            gateway: simulate ? "test" : "priority",
+            sender: "",
+            consent: simulate,
+          }
+        : sandboxOnly
+          ? managedCampaign(c, w.gateways, true)
+          : c;
+    const result = plan(
+      {
+        ...current,
+        lists: [],
+        numbers: target.number,
+        consent: current.consent && !target.known,
+      },
+      w.state,
+      w.gateways,
+    );
+    const m = result.messages[0];
+    let status: "submitted" | "failed" | "simulated" | "unknown" = "failed";
+    let messageId: string = randomUUID(),
+      reason: string | null = null;
+    let route = m?.routes[0];
+    try {
+      check(
+        user.status === "active" &&
+          permitted(user, "sendSms") &&
+          (targets.length === 1 || permitted(user, "sendBulkSms")) &&
+          w.products.some((p) => p.id === c.product),
+        "Account or workspace unavailable",
+      );
+      check(
+        !flow ||
+          (permitted(user, "manageAutomation") &&
+            w.state.flows.some((f) => f.id === flow && f.enabled)),
+        "Automation paused",
+      );
+      check(!result.error, result.error);
+      const sent = await submit(m, w, user);
+      status = sent.status;
+      route = sent.route;
+      messageId = sent.messageId;
+    } catch (e) {
+      failed++;
+      if (e instanceof InputError) reason = e.message;
+      else {
+        status = "unknown";
+        reason = "Confirm outcome with provider before retrying";
+      }
+    }
+    await db.transaction(async (tx) => {
+      const [record] = await tx
+        .insert(messageRecordsTable)
+        .values({
+          taskId: job.task,
+          productId: c.product,
+          recipient: target.number,
+          sendResult: status,
+          messageId,
+          failReason: reason,
+          cost: status === "submitted" ? user.smsRate : "0",
+        })
+        .returning();
+      await tx.insert(details).values({
+        record: record.id,
+        content: m?.content ?? c.body,
+        gateway: route?.g.id ?? "",
+        sender: route?.sender ?? c.sender,
+        estimate: String(
+          status === "submitted" ? route.price * m.info.segments : 0,
+        ),
+      });
+    });
+  }
+  await refreshTaskCounters([job.task]);
+  return failed === targets.length ? "Failed" : "Completed";
+}
+
+async function scheduledEvents() {
+  const rows = await db
+    .select({ user: usersTable })
+    .from(studio)
+    .innerJoin(usersTable, eq(usersTable.id, studio.owner))
+    .where(eq(usersTable.status, "active"));
+  for (const { user } of rows)
+    await db.transaction(async (tx) => {
+      const w = await workspace(tx, user);
+      const { state } = w;
+      const now = new Date().toLocaleString("sv-SE", {
+        timeZone: state.timezone,
+      });
+      const day = now.slice(0, 10),
+        time = now.slice(11, 16);
+      const owner = user.id;
+      const once = async (action: string, run: () => Promise<void>) => {
+        const [done] = await tx
+          .select()
+          .from(events)
+          .where(and(eq(events.owner, owner), eq(events.action, action)));
+        if (done) return;
+        await run();
+        await tx.insert(events).values({ owner, action });
+      };
+      if (state.backupTime && time >= state.backupTime)
+        await once("Backup " + day, () =>
+          archive(tx, owner, "Backup", day, { state, saved: w.saved }),
+        );
+      for (const flow of state.flows.filter(
+        (f) =>
+          permitted(user, "manageAutomation") &&
+          f.enabled &&
+          f.trigger === "Daily" &&
+          time >= f.time,
+      )) {
+        await once(flow.id + " " + day, () =>
+          automate(
+            tx,
+            user,
+            w,
+            flow,
+            state.contacts
+              .filter(
+                (c) =>
+                  c.consent === "Subscribed" &&
+                  c.lists.some((l) => flow.lists.includes(l)),
+              )
+              .map((c) => c.phone),
+            randomUUID(),
+          ),
+        );
+      }
+    });
+}
+let working = false;
+export async function processQueue() {
+  if (working) return;
+  working = true;
+  try {
+    await scheduledEvents();
+    const [next] = await db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.status, "Scheduled"), lte(jobs.due, new Date())))
+      .orderBy(jobs.due)
+      .limit(1);
+    if (!next) return;
+    const job = await db.transaction(async (tx) => {
+      await tx
+        .select({ owner: studio.owner })
+        .from(studio)
+        .where(eq(studio.owner, next.owner))
+        .for("update");
+      const [claimed] = await tx
+        .update(jobs)
+        .set({ status: "Sending" })
+        .where(
+          and(
+            eq(jobs.id, next.id),
+            eq(jobs.status, "Scheduled"),
+            lte(jobs.due, new Date()),
+          ),
+        )
+        .returning();
+      if (claimed)
+        await tx
+          .update(tasksTable)
+          .set({ status: "sending" })
+          .where(eq(tasksTable.id, claimed.task));
+      return claimed;
+    });
+    if (!job) return;
+    let error: string | null = null;
+    const status = await dispatch(job).catch(() => {
+      error = "Dispatch interrupted. Verify provider records before retrying.";
+      return "Failed";
+    });
+    await db.transaction(async (tx) => {
+      await tx.update(jobs).set({ status, error }).where(eq(jobs.id, job.id));
+      await tx
+        .update(tasksTable)
+        .set({ status: status === "Completed" ? "completed" : "failed" })
+        .where(eq(tasksTable.id, job.task));
+    });
+  } catch {
+    logger.error(
+      "Campaign worker failed. Check database and vault configuration.",
+    );
+  } finally {
+    working = false;
+  }
+}
+
+export const receipts = Router();
+receipts.post("/receipts/:id", async (req, res) => {
+  const [g] = await db
+    .select()
+    .from(connections)
+    .where(eq(connections.id, req.params.id));
+  const secret = g && open(g.secret).receipt;
+  if (
+    !secret ||
+    !timingSafeEqual(
+      Buffer.from(digest(req.headers.authorization ?? "")),
+      Buffer.from(digest("Bearer " + secret)),
+    )
+  ) {
+    res.sendStatus(403);
+    return;
+  }
+  const { messageId, status, recipient, body } = req.body;
+  if (typeof body === "string" && typeof recipient === "string") {
+    const number = phone(recipient)?.number;
+    const providerId =
+      typeof messageId === "string" && messageId.trim()
+        ? messageId.trim()
+        : null;
+    if (
+      !number ||
+      !body.trim() ||
+      body.length > 5000 ||
+      (providerId && providerId.length > 255)
+    ) {
+      res.sendStatus(422);
+      return;
+    }
+    const optOut = [
+      "STOP",
+      "STOPALL",
+      "UNSUBSCRIBE",
+      "CANCEL",
+      "END",
+      "QUIT",
+    ].includes(body.trim().toUpperCase());
+    if (!optOut) {
+      res.sendStatus(204);
+      return;
+    }
+    await db.transaction(async (tx) => {
+      const [inserted] = await tx
+        .insert(inboundMessages)
+        .values({
+          owner: g.owner,
+          gateway: g.id,
+          phone: number,
+          body,
+          providerId,
+          optOut,
+        })
+        .onConflictDoNothing()
+        .returning({ id: inboundMessages.id });
+      if (!inserted) return;
+      const [user] = await tx
+        .select()
+        .from(usersTable)
+        .where(eq(usersTable.id, g.owner));
+      const w = await workspace(tx, user);
+      const existing = w.state.contacts.find((c) => c.phone === number);
+      const blocked = {
+        firstName: "",
+        lastName: "",
+        company: "",
+        city: "",
+        custom1: "",
+        tags: "",
+        lists: [],
+        ...existing,
+        phone: number,
+        consent: "Blocked",
+      };
+      const next = {
+        ...w.state,
+        contacts: [
+          blocked,
+          ...w.state.contacts.filter((c) => c.phone !== number),
+        ],
+      };
+      await tx
+        .update(studio)
+        .set({ data: next, revision: w.revision + 1 })
+        .where(eq(studio.owner, user.id));
+      await tx
+        .insert(events)
+        .values({ owner: user.id, action: "Processed inbound opt-out" });
+    });
+    res.sendStatus(204);
+    return;
+  }
+  if (
+    typeof messageId !== "string" ||
+    !["delivered", "failed"].includes(status)
+  ) {
+    res.sendStatus(400);
+    return;
+  }
+  const [row] = await db
+    .select()
+    .from(details)
+    .innerJoin(messageRecordsTable, eq(details.record, messageRecordsTable.id))
+    .where(
+      and(
+        eq(details.gateway, g.id),
+        eq(messageRecordsTable.messageId, messageId),
+      ),
+    );
+  if (!row) {
+    res.sendStatus(404);
+    return;
+  }
+  const record = row.message_records;
+  await db
+    .update(messageRecordsTable)
+    .set({
+      sendResult: status,
+      deliveredAt: status === "delivered" ? new Date() : null,
+    })
+    .where(
+      and(
+        eq(messageRecordsTable.id, record.id),
+        eq(messageRecordsTable.sendResult, "submitted"),
+      ),
+    );
+  await chargeDeliveredRecords([record.id]);
+  await refreshTaskCounters([record.taskId]);
+  res.sendStatus(204);
+});
+router.get("/team-tickets", async (req, res) => {
+  if ((req as any).user.role !== "admin") {
+    res.sendStatus(403);
+    return;
+  }
+  const rows = await db
+    .select({
+      id: usersTable.id,
+      username: usersTable.username,
+      data: studio.data,
+    })
+    .from(studio)
+    .innerJoin(usersTable, eq(usersTable.id, studio.owner));
+  res.json(
+    rows.map((r) => ({
+      id: r.id,
+      username: r.username,
+      tickets: stateSchema.parse(r.data).tickets,
+    })),
+  );
+});
+router.get("/sender-review", async (req, res) => {
+  if ((req as any).user.role !== "admin") {
+    res.sendStatus(403);
+    return;
+  }
+  const rows = await db
+    .select({
+      id: usersTable.id,
+      username: usersTable.username,
+      data: studio.data,
+    })
+    .from(studio)
+    .innerJoin(usersTable, eq(usersTable.id, studio.owner))
+    .where(eq(usersTable.role, "client"));
+  res.json(
+    rows.flatMap(({ id, username, data }) =>
+      stateSchema
+        .parse(data)
+        .senders.filter((s) => s.status === "Pending")
+        .map(({ name, countries }) => ({ id, username, name, countries })),
+    ),
+  );
+});
+export default router;

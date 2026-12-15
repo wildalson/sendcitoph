@@ -1,5 +1,5 @@
 import { useParams, Link } from "wouter";
-import { useGetTask, useListRecords, getListRecordsQueryKey } from "@workspace/api-client-react";
+import { useGetTask, useListRecords } from "@workspace/api-client-react";
 import { ArrowLeft, CheckCircle, XCircle, Send, TrendingUp } from "lucide-react";
 
 const RESULT_STYLES: Record<string, string> = {
@@ -10,6 +10,8 @@ const RESULT_STYLES: Record<string, string> = {
 const RESULT_LABELS: Record<string, string> = {
   delivered: "Delivered",
   failed: "Failed",
+  simulated: "Simulated",
+  unknown: "Unknown",
 };
 
 export default function TaskDetailPage() {
@@ -71,7 +73,6 @@ export default function TaskDetailPage() {
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         {stats.map((s) => {
-          const Icon = s.icon;
           return (
             <div key={s.label} className="bg-card border border-card-border rounded-lg p-3">
               <p className="text-xs text-muted-foreground mb-1">{s.label}</p>

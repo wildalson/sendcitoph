@@ -1,0 +1,261 @@
+import { z } from "zod/v4";
+import { parsePhoneNumberFromString } from "libphonenumber-js";
+
+export function phone(value: string) {
+  const raw = value.trim().replace(/[\s().-]/g, "");
+  if (!/^\+?\d+$/.test(raw)) return;
+  const number = parsePhoneNumberFromString(raw, "PH");
+  if (
+    number?.isValid() &&
+    (number.country !== "PH" || /^\+639\d{9}$/.test(number.number))
+  )
+    return number;
+  return undefined;
+}
+
+const basic =
+  "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+const extended = "\f^{}\\[~]|€";
+export function measure(body: string) {
+  const chars = Array.from(body);
+  const gsm = chars.every((c) => basic.includes(c) || extended.includes(c));
+  const sizes = chars.map((c) =>
+    gsm ? (extended.includes(c) ? 2 : 1) : c.length,
+  );
+  const units = sizes.reduce((a, b) => a + b, 0);
+  const single = gsm ? 160 : 70;
+  const capacity = units > single ? (gsm ? 153 : 67) : single;
+  let used = 0,
+    segments = units ? 1 : 0;
+  for (const size of sizes) {
+    if (used + size > capacity) {
+      segments++;
+      used = 0;
+    }
+    used += size;
+  }
+  return { units, segments, capacity, encoding: gsm ? "GSM-7" : "Unicode" };
+}
+const s = z.string().max(500);
+const name = s.trim().min(1);
+const body = z.string().max(5000);
+const countries = name.regex(/^(ALL|[A-Z]{2}(,\s*[A-Z]{2})*)$/);
+const rate = z.coerce.number().min(0).max(1000000);
+export const campaign = z.object({
+  id: z.uuid(),
+  name,
+  product: z.number().int(),
+  body,
+  lists: z.array(name),
+  numbers: z.string(),
+  gateway: s,
+  sender: s,
+  consent: z.boolean(),
+});
+export const gatewaySchema = z.object({
+  id: z.uuid(),
+  name,
+  protocol: z.enum(["Laaffic", "SMPP", "HTTPS"]),
+  host: s,
+  port: z.coerce.number().int().min(1).max(65535),
+  countries,
+  priority: z.coerce.number().int().min(1),
+  rate,
+  enabled: z.boolean(),
+  sender: s,
+});
+export type Gateway = z.infer<typeof gatewaySchema>;
+export const fields = [
+  "firstName",
+  "lastName",
+  "company",
+  "city",
+  "custom1",
+] as const;
+export const contact = z.object({
+  phone: name.refine((v) => phone(v)?.number === v),
+  firstName: s,
+  lastName: s,
+  company: s,
+  city: s,
+  custom1: s,
+  tags: s,
+  lists: z.array(name),
+  consent: z.enum(["Pending", "Subscribed", "Blocked"]),
+});
+export const stateSchema = z.object({
+  contacts: z
+    .array(contact)
+    .refine((rows) => new Set(rows.map((r) => r.phone)).size === rows.length)
+    .default([]),
+  lists: z.array(name).default([]),
+  templates: z
+    .array(
+      z.object({
+        name,
+        body: body.trim().min(1),
+        category: name,
+        language: name,
+      }),
+    )
+    .default([]),
+  drafts: z.array(campaign).default([]),
+  senders: z
+    .array(
+      z.object({
+        name: name.regex(
+          /^(?=[a-zA-Z0-9 ]*[a-zA-Z])[a-zA-Z0-9 ]{3,11}$|^\+?\d{3,15}$/,
+        ),
+        status: z.enum(["Approved", "Pending", "Rejected"]),
+        gateway: s,
+        countries,
+        expiry: z.union([z.literal(""), z.iso.date()]),
+        reference: s,
+        notes: s,
+      }),
+    )
+    .default([]),
+  rates: z
+    .array(z.object({ gateway: name, country: s.regex(/^[A-Z]{2}$/), rate }))
+    .default([]),
+  invoices: z
+    .array(
+      z.object({
+        gateway: name,
+        month: name.regex(/^\d{4}-\d{2}$/),
+        segments: z.coerce.number().int().min(0),
+        amount: rate,
+        reference: name,
+      }),
+    )
+    .default([]),
+  flows: z
+    .array(
+      campaign.extend({
+        enabled: z.boolean(),
+        trigger: z.enum(["Opt-in", "Daily"]),
+        time: s.regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+      }),
+    )
+    .default([]),
+  tickets: z
+    .array(z.object({ name, body: body.min(1), closed: z.boolean(), date: s }))
+    .default([]),
+  timezone: name
+    .refine((v) => {
+      try {
+        new Intl.DateTimeFormat("en", { timeZone: v });
+        return true;
+      } catch {
+        return false;
+      }
+    })
+    .default("Asia/Manila"),
+  organization: s.default(""),
+  backupTime: s.regex(/^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/).default(""),
+  hidden: z.array(s).default([]),
+});
+export type State = z.infer<typeof stateSchema>;
+export type Campaign = z.infer<typeof campaign>;
+export type Contact = z.infer<typeof contact>;
+// A client always uses the operator's route priorities and gateway sender.
+export function managedCampaign(
+  campaign: Campaign,
+  gateways: Gateway[],
+  sandboxOnly: boolean,
+): Campaign {
+  const sandbox =
+    sandboxOnly ||
+    !gateways.some((gateway) => gateway.enabled && gateway.id !== "test");
+  return {
+    ...campaign,
+    gateway: sandbox ? "test" : "priority",
+    sender: "",
+    consent: sandbox,
+  };
+}
+
+export function plan(
+  c: Campaign,
+  state: State,
+  gateways: Gateway[],
+  at = new Date(),
+) {
+  const contacts = new Map(state.contacts.map((r) => [r.phone, r]));
+  const selected = new Set(
+    state.contacts
+      .filter((r) => r.lists.some((l) => c.lists.includes(l)))
+      .map((r) => r.phone),
+  );
+  let invalid = 0,
+    excluded = 0;
+  for (const raw of c.numbers.split(/[,;\n]/).filter((n) => n.trim())) {
+    const n = phone(raw);
+    if (n) selected.add(n.number);
+    else invalid++;
+  }
+  const today = at.toLocaleDateString("sv-SE", { timeZone: state.timezone });
+  const messages = [];
+  for (const recipient of selected) {
+    const record = contacts.get(recipient);
+    if (record ? record.consent !== "Subscribed" : !c.consent) {
+      excluded++;
+      continue;
+    }
+    const country = phone(recipient)?.country;
+    const supports = (codes: string) =>
+      codes === "ALL" || codes.split(/,\s*/).includes(country ?? "");
+    const content = c.body.replace(
+      /\{\{(\w+)\}\}/g,
+      (tag, key) =>
+        (fields.includes(key) && record?.[key as (typeof fields)[number]]) ||
+        tag,
+    );
+    const info = measure(content);
+    const routes = gateways
+      .filter(
+        (g) =>
+          g.enabled &&
+          (g.protocol !== "SMPP" || info.segments === 1) &&
+          supports(g.countries) &&
+          (c.gateway === g.id ||
+            (["priority", "cheapest"].includes(c.gateway) && g.id !== "test")),
+      )
+      .map((g) => ({
+        g,
+        sender: c.sender || g.sender,
+        price:
+          state.rates.find((r) => r.country === country && r.gateway === g.id)
+            ?.rate ?? g.rate,
+      }))
+      .filter(
+        ({ g, sender }) =>
+          g.id === "test" ||
+          !sender ||
+          state.senders.some(
+            (r) =>
+              r.name === sender &&
+              r.status === "Approved" &&
+              (!r.gateway || r.gateway === g.id) &&
+              supports(r.countries) &&
+              (!r.expiry || r.expiry >= today),
+          ),
+      )
+      .sort(
+        (a, b) =>
+          (c.gateway === "cheapest" ? a.price - b.price : 0) ||
+          a.g.priority - b.g.priority,
+      );
+    messages.push({ recipient, content, info, routes, known: !!record });
+  }
+  const error = invalid
+    ? "Check invalid phone numbers"
+    : !messages.length
+      ? "No eligible recipients"
+      : messages.some((m) => !m.content.trim() || m.content.includes("{{"))
+        ? "Complete the message and missing contact fields"
+        : messages.some((m) => !m.routes.length)
+          ? "Check gateway coverage, sender approval and message length"
+          : "";
+  return { messages, excluded, invalid, error };
+}

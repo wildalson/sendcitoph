@@ -1,3 +1,4 @@
+import { can, type Permission } from "@workspace/api-zod/permissions";
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -9,7 +10,8 @@ import AdminLayout from "@/components/AdminLayout";
 import LoginPage from "@/pages/login";
 import DashboardPage from "@/pages/dashboard";
 import TasksPage from "@/pages/tasks";
-import CreateTaskPage from "@/pages/create-task";
+import Studio from "@/pages/studio";
+import "./studio.css";
 import TaskDetailPage from "@/pages/task-detail";
 import RecordsPage from "@/pages/records";
 import BillingPage from "@/pages/billing";
@@ -40,10 +42,18 @@ function Spinner() {
   );
 }
 
-function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
+function ProtectedRoute({
+  component: Component,
+  permission,
+}: {
+  component: React.ComponentType;
+  permission?: Permission;
+}) {
   const { user, isLoading } = useAuth();
   if (isLoading) return <Spinner />;
   if (!user) return <Redirect to="/login" />;
+  if (user.role === "admin") return <Redirect to="/admin" />;
+  if (permission && !can(user, permission)) return <Redirect to="/" />;
   return (
     <Layout>
       <Component />
@@ -51,7 +61,11 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
   );
 }
 
-function AdminRoute({ component: Component }: { component: React.ComponentType }) {
+function AdminRoute({
+  component: Component,
+}: {
+  component: React.ComponentType;
+}) {
   const { user, isLoading } = useAuth();
   if (isLoading) return <Spinner />;
   if (!user) return <Redirect to="/login" />;
@@ -63,7 +77,11 @@ function AdminRoute({ component: Component }: { component: React.ComponentType }
   );
 }
 
-function AuthRoute({ component: Component }: { component: React.ComponentType }) {
+function AuthRoute({
+  component: Component,
+}: {
+  component: React.ComponentType;
+}) {
   const { user, isLoading } = useAuth();
   if (isLoading) return <Spinner />;
   if (user) return <Redirect to={user.role === "admin" ? "/admin" : "/"} />;
@@ -73,23 +91,93 @@ function AuthRoute({ component: Component }: { component: React.ComponentType })
 function Router() {
   return (
     <Switch>
-      <Route path="/login" component={() => <AuthRoute component={LoginPage} />} />
+      <Route
+        path="/login"
+        component={() => <AuthRoute component={LoginPage} />}
+      />
       {/* Admin routes */}
-      <Route path="/admin" component={() => <AdminRoute component={AdminDashboard} />} />
-      <Route path="/admin/clients" component={() => <AdminRoute component={AdminClients} />} />
-      <Route path="/admin/clients/:id" component={() => <AdminRoute component={AdminClientDetail} />} />
-      <Route path="/admin/channels" component={() => <AdminRoute component={AdminChannels} />} />
-      <Route path="/admin/logs" component={() => <AdminRoute component={AdminLogs} />} />
-      <Route path="/admin/settings" component={() => <AdminRoute component={AdminSettings} />} />
+      <Route
+        path="/admin"
+        component={() => <AdminRoute component={AdminDashboard} />}
+      />
+      <Route
+        path="/admin/clients"
+        component={() => <AdminRoute component={AdminClients} />}
+      />
+      <Route
+        path="/admin/clients/:id"
+        component={() => <AdminRoute component={AdminClientDetail} />}
+      />
+      <Route
+        path="/admin/channels"
+        component={() => <AdminRoute component={AdminChannels} />}
+      />
+      <Route
+        path="/admin/logs"
+        component={() => <AdminRoute component={AdminLogs} />}
+      />
+      <Route
+        path="/admin/settings"
+        component={() => <AdminRoute component={AdminSettings} />}
+      />
+      <Route
+        path="/admin/studio/:page"
+        component={() => <AdminRoute component={Studio} />}
+      />
+      <Route
+        path="/admin/clients/:client/studio/:page"
+        component={() => <AdminRoute component={Studio} />}
+      />
       {/* Client routes */}
-      <Route path="/" component={() => <ProtectedRoute component={DashboardPage} />} />
-      <Route path="/workspaces" component={() => <ProtectedRoute component={WorkspacesPage} />} />
-      <Route path="/tasks/new" component={() => <ProtectedRoute component={CreateTaskPage} />} />
-      <Route path="/tasks/:id" component={() => <ProtectedRoute component={TaskDetailPage} />} />
-      <Route path="/tasks" component={() => <ProtectedRoute component={TasksPage} />} />
-      <Route path="/records" component={() => <ProtectedRoute component={RecordsPage} />} />
-      <Route path="/billing" component={() => <ProtectedRoute component={BillingPage} />} />
-      <Route path="/stats" component={() => <ProtectedRoute component={StatsPage} />} />
+      <Route
+        path="/studio/:page"
+        component={() => <ProtectedRoute component={Studio} />}
+      />
+      <Route path="/" component={() => <ProtectedRoute component={Studio} />} />
+      <Route
+        path="/overview"
+        component={() => <ProtectedRoute component={DashboardPage} />}
+      />
+      <Route
+        path="/workspaces"
+        component={() => <ProtectedRoute component={WorkspacesPage} />}
+      />
+      <Route
+        path="/tasks/new"
+        component={() => (
+          <ProtectedRoute permission="sendSms" component={Studio} />
+        )}
+      />
+      <Route
+        path="/tasks/:id"
+        component={() => <ProtectedRoute component={TaskDetailPage} />}
+      />
+      <Route
+        path="/tasks"
+        component={() => <ProtectedRoute component={TasksPage} />}
+      />
+      <Route
+        path="/records"
+        component={() => (
+          <ProtectedRoute
+            component={RecordsPage}
+            permission="viewDeliveryReports"
+          />
+        )}
+      />
+      <Route
+        path="/billing"
+        component={() => <ProtectedRoute component={BillingPage} />}
+      />
+      <Route
+        path="/stats"
+        component={() => (
+          <ProtectedRoute
+            component={StatsPage}
+            permission="viewDeliveryReports"
+          />
+        )}
+      />
       <Route component={NotFound} />
     </Switch>
   );

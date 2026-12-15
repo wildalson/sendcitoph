@@ -9,7 +9,7 @@ export const tasksTable = pgTable("tasks", {
   name: text("name").notNull(),
   messageContent: text("message_content").notNull(),
   senderId: text("sender_id").notNull(),
-  status: text("status", { enum: ["pending", "sending", "completed", "failed"] }).notNull().default("pending"),
+  status: text("status", { enum: ["pending", "sending", "completed", "failed", "cancelled"] }).notNull().default("pending"),
   totalRecipients: integer("total_recipients").notNull().default(0),
   sentCount: integer("sent_count").notNull().default(0),
   deliveredCount: integer("delivered_count").notNull().default(0),

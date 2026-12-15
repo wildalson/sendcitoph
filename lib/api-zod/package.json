@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./studio": "./src/studio.ts",
+    "./permissions": "./src/permissions.ts"
   },
   "dependencies": {
+    "libphonenumber-js": "^1.13.18",
     "zod": "catalog:"
   }
 }

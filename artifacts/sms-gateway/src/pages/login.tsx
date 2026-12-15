@@ -1,208 +1,266 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { useLogin, useRegister } from "@workspace/api-client-react";
+import { ArrowRight, Eye, EyeOff, Orbit, Languages } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
-import { Activity, Wifi, Satellite } from "lucide-react";
-import loginBg from "@/assets/login-bg.png";
-
-export default function LoginPage() {
+import { useLang } from "@/hooks/useLang";
+export function useText() {
+  const { lang } = useLang();
+  return (text: string) => text.split("|")[lang === "zh" ? 1 : 0] ?? text;
+}
+export async function api(path: string, token?: string | null, data?: unknown) {
+  const response = await fetch("/api/" + path, {
+    method: data ? "POST" : "GET",
+    headers: {
+      ...(token ? { Authorization: "Bearer " + token } : {}),
+      "Content-Type": "application/json",
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result)
+    throw Object.assign(
+      new Error(result?.error ?? "Request failed (" + response.status + ")"),
+      { mfa: result?.mfa },
+    );
+  return result;
+}
+export function Google({
+  client,
+  onToken,
+}: {
+  client: string;
+  onToken: (token: string) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const callback = useRef(onToken);
+  callback.current = onToken;
+  useEffect(() => {
+    const script = document.createElement("script");
+    script.src = "https://accounts.google.com/gsi/client";
+    script.onload = () => {
+      if (!ref.current) return;
+      const google = (window as any).google.accounts.id;
+      google.initialize({
+        client_id: client,
+        callback: (data: { credential: string }) =>
+          callback.current(data.credential),
+      });
+      google.renderButton(ref.current, { theme: "outline", size: "large" });
+    };
+    script.onerror = () => {
+      if (ref.current) ref.current.textContent = "Google sign-in unavailable";
+    };
+    document.head.append(script);
+    return () => script.remove();
+  }, [client]);
+  return <div className="flex justify-center" ref={ref} />;
+}
+export default function Login() {
+  const t = useText(),
+    { lang, setLang } = useLang(),
+    { login } = useAuth();
   const [, navigate] = useLocation();
-  const { login } = useAuth();
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [error, setError] = useState("");
-
-  const loginMut = useLogin();
-  const registerMut = useRegister();
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
+  const [options, setOptions] = useState<{
+    google?: string;
+    register?: boolean;
+  }>({});
+  const [mode, setMode] = useState("login");
+  const [show, setShow] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [mfa, setMfa] = useState(false);
+  const [google, setGoogle] = useState("");
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    api("auth/options")
+      .then(setOptions)
+      .catch(() => setNotice("OrbitSMS API unavailable"));
+  }, []);
+  function change(next: string) {
+    setMode(next);
+    setNotice("");
+    setMfa(false);
+    setGoogle("");
+    setShow(false);
+  }
+  async function submit(credential = google) {
+    if (busy) return;
+    const data = Object.fromEntries(new FormData(form.current!));
+    setBusy(true);
     try {
-      if (mode === "login") {
-        const data = await loginMut.mutateAsync({ data: { username, password } });
-        const user = data.user as any;
-        login(data.token, {
-          id: user.id,
-          username: user.username,
-          email: user.email,
-          phone: user.phone ?? null,
-          companyName: user.companyName ?? null,
-          role: user.role ?? "client",
-          status: user.status ?? "active",
-          smsRate: user.smsRate ?? 0.25,
-          balance: user.balance,
-          emailVerified: user.emailVerified ?? false,
-          phoneVerified: user.phoneVerified ?? false,
-          smppHost: user.smppHost ?? null,
-          smppPort: user.smppPort ?? null,
-          smppSystemId: user.smppSystemId ?? null,
-          smppPassword: user.smppPassword ?? null,
-          httpApiKey: user.httpApiKey ?? null,
-          createdAt: String(user.createdAt),
-        });
-        navigate(user.role === "admin" ? "/admin" : "/");
-      } else {
-        const data = await registerMut.mutateAsync({ data: { username, password, email, phone: phone || undefined } });
-        const user = data.user as any;
-        login(data.token, {
-          id: user.id,
-          username: user.username,
-          email: user.email,
-          phone: user.phone ?? null,
-          companyName: user.companyName ?? null,
-          role: user.role ?? "client",
-          status: user.status ?? "active",
-          smsRate: user.smsRate ?? 0.25,
-          balance: user.balance,
-          emailVerified: user.emailVerified ?? false,
-          phoneVerified: user.phoneVerified ?? false,
-          smppHost: user.smppHost ?? null,
-          smppPort: user.smppPort ?? null,
-          smppSystemId: user.smppSystemId ?? null,
-          smppPassword: user.smppPassword ?? null,
-          httpApiKey: user.httpApiKey ?? null,
-          createdAt: String(user.createdAt),
-        });
-        navigate("/");
+      const result = await api("auth/" + (credential ? "google" : mode), null, {
+        ...data,
+        credential,
+      });
+      if (mode === "reset") {
+        change("login");
+        setNotice(
+          t("Password updated. Sign in again.|密码已更新，请重新登录。"),
+        );
+        return;
       }
-    } catch (err: any) {
-      setError(err?.data?.error || err?.message || "Request failed");
+      login(result.token, result.user, !!data.remember);
+      navigate(result.user.role === "admin" ? "/admin" : "/");
+    } catch (e: any) {
+      setNotice(e.message);
+      if (e.mfa) {
+        setGoogle(credential);
+        setMfa(true);
+      }
+    } finally {
+      setBusy(false);
     }
   }
-
-  const loading = loginMut.isPending || registerMut.isPending;
-
+  const signing = mode === "login";
+  const label = t(
+    signing
+      ? "Sign in|登录"
+      : mode === "reset"
+        ? "Reset password|重置密码"
+        : "Create account|创建账户",
+  );
   return (
-    <div className="min-h-screen flex dark">
-      {/* Left panel - visual */}
-      <div className="hidden lg:flex flex-1 relative overflow-hidden bg-[#030a14]">
-        <img src={loginBg} alt="OrbitSMS" className="absolute inset-0 w-full h-full object-cover opacity-70" />
-        <div className="absolute inset-0 bg-gradient-to-r from-transparent to-[#030a14]/60" />
-        <div className="relative z-10 p-10 flex flex-col justify-between w-full">
-          <div className="flex items-center gap-2 text-primary">
-            <Activity className="w-6 h-6" />
-            <span className="text-xl font-bold tracking-tight">OrbitSMS</span>
-          </div>
+    <main className="access">
+      <section>
+        <header>
+          <strong>
+            <Orbit />
+            Orbit<span>SMS</span>
+          </strong>
+          <button onClick={() => setLang(lang === "en" ? "zh" : "en")}>
+            <Languages size={17} /> {lang === "en" ? "中文" : "English"}
+          </button>
+        </header>
+        <form
+          key={mode}
+          ref={form}
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit();
+          }}
+        >
           <div>
-            <div className="flex gap-6 text-white/60 text-sm">
-              <div className="flex items-center gap-1.5">
-                <Wifi className="w-4 h-4 text-primary/60" />
-                SMPP Protocol
-              </div>
-              <div className="flex items-center gap-1.5">
-                <Satellite className="w-4 h-4 text-primary/60" />
-                HTTP Gateway
-              </div>
-            </div>
-            <p className="text-white/30 text-xs mt-3">Telco-grade SMS infrastructure for the Philippines</p>
-          </div>
-        </div>
-      </div>
-
-      {/* Right panel - form */}
-      <div className="w-full lg:w-96 xl:w-[420px] flex flex-col items-center justify-center bg-background p-8">
-        <div className="w-full max-w-sm">
-          <div className="mb-8">
-            <div className="flex items-center gap-2 text-primary mb-3 lg:hidden">
-              <Activity className="w-5 h-5" />
-              <span className="text-lg font-bold tracking-tight">OrbitSMS</span>
-            </div>
-            <h1 className="text-2xl font-bold text-foreground tracking-tight">
-              {mode === "login" ? "SMS backend portal" : "Create account"}
-            </h1>
-            <p className="text-muted-foreground text-sm mt-1">
-              {mode === "login" ? "Sign in to your operator account" : "Register a new operator account"}
+            <h1>{signing ? t("Welcome back|欢迎回来") : label}</h1>
+            <p>
+              {t(
+                mode === "reset"
+                  ? "Use your one-time recovery key or contact your administrator.|使用一次性恢复密钥，或联系管理员。"
+                  : signing
+                    ? "Sign in to your messaging workspace.|登录短信工作区。"
+                    : "Set up your OrbitSMS account.|设置 OrbitSMS 账户。",
+              )}
             </p>
           </div>
-
-          {error && (
-            <div className="mb-4 px-3 py-2 rounded bg-destructive/10 border border-destructive/30 text-destructive text-sm">
-              {error}
+          {!google && (
+            <>
+              <label>
+                {t(
+                  mode === "register"
+                    ? "Username|用户名"
+                    : "Username or email|用户名或邮箱",
+                )}
+                <input name="username" autoComplete="username" required />
+              </label>
+              {mode === "register" && (
+                <>
+                  <label>
+                    {t("Email|邮箱")}
+                    <input type="email" name="email" required />
+                  </label>
+                  <label>
+                    {t("Mobile (optional)|手机（可选）")}
+                    <input type="tel" name="phone" />
+                  </label>
+                </>
+              )}
+              {mode === "reset" && (
+                <label>
+                  {t("Recovery key|恢复密钥")}
+                  <input name="recovery" required />
+                </label>
+              )}
+              <div>
+                <label htmlFor="password">
+                  {t(
+                    mode === "reset"
+                      ? "New password (10+ characters)|新密码（至少10位）"
+                      : "Password|密码",
+                  )}
+                </label>
+                <div className="relative">
+                  <input
+                    id="password"
+                    type={show ? "text" : "password"}
+                    name="password"
+                    style={{ paddingRight: 48 }}
+                    autoComplete={signing ? "current-password" : "new-password"}
+                    minLength={signing ? 1 : 10}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="absolute right-4 top-5"
+                    aria-label={show ? "Hide password" : "Show password"}
+                    onClick={() => setShow(!show)}
+                  >
+                    {show ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+          {mfa && (
+            <label>
+              {t("Authenticator code|验证器代码")}
+              <input
+                name="code"
+                autoFocus
+                required
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+              />
+            </label>
+          )}
+          {signing && (
+            <div className="flex justify-between items-center">
+              <label>
+                <input type="checkbox" name="remember" />{" "}
+                {t("Remember me|记住我")}
+              </label>
+              <button type="button" onClick={() => change("reset")}>
+                {t("Forgot password?|忘记密码？")}
+              </button>
             </div>
           )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-1">Username</label>
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter your username"
-                className="w-full bg-card border border-input rounded px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:border-primary/50"
-                required
-              />
-            </div>
-
-            {mode === "register" && (
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="your@email.com"
-                  className="w-full bg-card border border-input rounded px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:border-primary/50"
-                  required
-                />
-              </div>
-            )}
-
-            {mode === "register" && (
-              <div>
-                <label className="block text-xs font-medium text-muted-foreground mb-1">Phone (optional)</label>
-                <input
-                  type="text"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="+63 917 000 0000"
-                  className="w-full bg-card border border-input rounded px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:border-primary/50"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-medium text-muted-foreground mb-1">Password</label>
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full bg-card border border-input rounded px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary/50 focus:border-primary/50"
-                required
-              />
-            </div>
-
+          {notice && <p role="alert">{notice}</p>}
+          <button className="enter" disabled={busy}>
+            {busy ? "…" : label}
+            <ArrowRight size={19} />
+          </button>
+          {signing && options.google && !google && (
+            <Google client={options.google} onToken={submit} />
+          )}
+          {(!signing || google || options.register) && (
             <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-primary text-primary-foreground font-semibold py-2.5 rounded text-sm hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              type="button"
+              onClick={() => change(signing && !google ? "register" : "login")}
             >
-              {loading ? "Please wait..." : mode === "login" ? "Login" : "Register"}
+              {t(
+                signing && !google
+                  ? "Create account|创建账户"
+                  : "Back to sign in|返回登录",
+              )}
             </button>
-          </form>
-
-          <p className="text-center text-xs text-muted-foreground mt-6">
-            {mode === "login" ? (
-              <>Don't have an account?{" "}
-                <button onClick={() => setMode("register")} className="text-primary hover:underline font-medium">
-                  Register
-                </button>
-              </>
-            ) : (
-              <>Already have an account?{" "}
-                <button onClick={() => setMode("login")} className="text-primary hover:underline font-medium">
-                  Sign in
-                </button>
-              </>
-            )}
-          </p>
-        </div>
-      </div>
-    </div>
+          )}
+        </form>
+      </section>
+      <aside aria-hidden="true">
+        <div className="stars" />
+        <div className="planet" />
+        <i />
+        <i />
+        <i />
+      </aside>
+    </main>
   );
 }

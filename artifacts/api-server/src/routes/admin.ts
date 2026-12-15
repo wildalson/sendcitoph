@@ -1,9 +1,21 @@
+import { getClientPermissions } from "@workspace/api-zod/permissions";
 import { Router } from "express";
-import { db, usersTable, messageRecordsTable, tasksTable, productsTable, billingRecordsTable, channelsTable } from "@workspace/db";
+import {
+  db,
+  usersTable,
+  messageRecordsTable,
+  tasksTable,
+  productsTable,
+  billingRecordsTable,
+  channelsTable,
+} from "@workspace/db";
 import { eq, desc, sql, and, inArray } from "drizzle-orm";
 import { detectPhilippineOperator } from "../lib/ph-operators";
 import { fetchLaafficReports } from "../lib/laaffic-reports";
-import { chargeDeliveredRecords, refreshTaskCounters } from "../lib/delivery-charging";
+import {
+  chargeDeliveredRecords,
+  refreshTaskCounters,
+} from "../lib/delivery-charging";
 import { hashPassword, requireAdmin } from "../lib/auth";
 
 const router = Router();
@@ -17,7 +29,7 @@ function formatClient(c: any) {
     balance: Number(c.balance),
     emailVerified: c.emailVerified ?? false,
     phoneVerified: c.phoneVerified ?? false,
-    permissions: (() => { try { return JSON.parse(c.permissions); } catch { return {}; } })(),
+    permissions: getClientPermissions(c.permissions),
   };
 }
 
@@ -25,17 +37,22 @@ router.get("/admin/stats", async (req, res) => {
   const adminId = await requireAdmin(req, res);
   if (!adminId) return;
 
-  const clients = await db.select().from(usersTable).where(eq(usersTable.role, "client"));
+  const clients = await db
+    .select()
+    .from(usersTable)
+    .where(eq(usersTable.role, "client"));
   const totalClients = clients.length;
-  const activeClients = clients.filter(c => c.status === "active").length;
+  const activeClients = clients.filter((c) => c.status === "active").length;
   const totalBalance = clients.reduce((s, c) => s + Number(c.balance), 0);
 
-  const [msgStats] = await db.select({
-    totalSent: sql<number>`count(*)`,
-    totalDelivered: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'delivered')`,
-    totalFailed: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'failed')`,
-    totalRevenue: sql<number>`coalesce(sum(${messageRecordsTable.cost}) filter (where ${messageRecordsTable.sendResult} = 'delivered'), 0)`,
-  }).from(messageRecordsTable);
+  const [msgStats] = await db
+    .select({
+      totalSent: sql<number>`count(*)`,
+      totalDelivered: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'delivered')`,
+      totalFailed: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'failed')`,
+      totalRevenue: sql<number>`coalesce(sum(${messageRecordsTable.cost}) filter (where ${messageRecordsTable.sendResult} = 'delivered'), 0)`,
+    })
+    .from(messageRecordsTable);
 
   const totalSent = Number(msgStats?.totalSent ?? 0);
   const totalDelivered = Number(msgStats?.totalDelivered ?? 0);
@@ -49,7 +66,8 @@ router.get("/admin/stats", async (req, res) => {
     totalSent,
     totalDelivered,
     totalFailed,
-    deliveryRate: totalSent > 0 ? Math.round((totalDelivered / totalSent) * 1000) / 10 : 0,
+    deliveryRate:
+      totalSent > 0 ? Math.round((totalDelivered / totalSent) * 1000) / 10 : 0,
     totalRevenue: Math.round(totalRevenue * 100) / 100,
   });
 });
@@ -58,25 +76,29 @@ router.get("/admin/clients", async (req, res) => {
   const adminId = await requireAdmin(req, res);
   if (!adminId) return;
 
-  const clients = await db.select({
-    id: usersTable.id,
-    username: usersTable.username,
-    email: usersTable.email,
-    phone: usersTable.phone,
-    companyName: usersTable.companyName,
-    status: usersTable.status,
-    smsRate: usersTable.smsRate,
-    balance: usersTable.balance,
-    permissions: usersTable.permissions,
-    emailVerified: usersTable.emailVerified,
-    phoneVerified: usersTable.phoneVerified,
-    smppHost: usersTable.smppHost,
-    smppPort: usersTable.smppPort,
-    smppSystemId: usersTable.smppSystemId,
-    smppPassword: usersTable.smppPassword,
-    httpApiKey: usersTable.httpApiKey,
-    createdAt: usersTable.createdAt,
-  }).from(usersTable).where(eq(usersTable.role, "client")).orderBy(desc(usersTable.createdAt));
+  const clients = await db
+    .select({
+      id: usersTable.id,
+      username: usersTable.username,
+      email: usersTable.email,
+      phone: usersTable.phone,
+      companyName: usersTable.companyName,
+      status: usersTable.status,
+      smsRate: usersTable.smsRate,
+      balance: usersTable.balance,
+      permissions: usersTable.permissions,
+      emailVerified: usersTable.emailVerified,
+      phoneVerified: usersTable.phoneVerified,
+      smppHost: usersTable.smppHost,
+      smppPort: usersTable.smppPort,
+      smppSystemId: usersTable.smppSystemId,
+      smppPassword: usersTable.smppPassword,
+      httpApiKey: usersTable.httpApiKey,
+      createdAt: usersTable.createdAt,
+    })
+    .from(usersTable)
+    .where(eq(usersTable.role, "client"))
+    .orderBy(desc(usersTable.createdAt));
 
   res.json(clients.map(formatClient));
 });
@@ -85,38 +107,55 @@ router.post("/admin/clients", async (req, res) => {
   const adminId = await requireAdmin(req, res);
   if (!adminId) return;
 
-  const { username, email, password, phone, companyName, smsRate, balance, permissions,
-    smppHost, smppPort, smppSystemId, smppPassword, httpApiKey } = req.body;
+  const {
+    username,
+    email,
+    password,
+    phone,
+    companyName,
+    smsRate,
+    balance,
+    permissions,
+    smppHost,
+    smppPort,
+    smppSystemId,
+    smppPassword,
+    httpApiKey,
+  } = req.body;
   if (!username || !email || !password) {
     res.status(400).json({ error: "username, email, password are required" });
     return;
   }
 
-  const existing = await db.select().from(usersTable).where(eq(usersTable.username, username));
+  const existing = await db
+    .select()
+    .from(usersTable)
+    .where(eq(usersTable.username, username));
   if (existing.length > 0) {
     res.status(400).json({ error: "Username already taken" });
     return;
   }
 
-  const defaultPerms = { sendSms: true, sendBulkSms: true, uploadContacts: false, viewDeliveryReports: true, accessApiCredentials: false, useSenderId: true, exportReports: true };
-
-  const [user] = await db.insert(usersTable).values({
-    username,
-    email,
-    password: await hashPassword(password),
-    phone: phone || null,
-    companyName: companyName || null,
-    role: "client",
-    status: "active",
-    smsRate: String(smsRate ?? 0.25),
-    balance: String(balance ?? 0),
-    permissions: JSON.stringify(permissions ?? defaultPerms),
-    smppHost: smppHost || null,
-    smppPort: smppPort || null,
-    smppSystemId: smppSystemId || null,
-    smppPassword: smppPassword || null,
-    httpApiKey: httpApiKey || null,
-  }).returning();
+  const [user] = await db
+    .insert(usersTable)
+    .values({
+      username,
+      email,
+      password: await hashPassword(password),
+      phone: phone || null,
+      companyName: companyName || null,
+      role: "client",
+      status: "active",
+      smsRate: String(smsRate ?? 0.25),
+      balance: String(balance ?? 0),
+      permissions: JSON.stringify(getClientPermissions(permissions)),
+      smppHost: smppHost || null,
+      smppPort: smppPort || null,
+      smppSystemId: smppSystemId || null,
+      smppPassword: smppPassword || null,
+      httpApiKey: httpApiKey || null,
+    })
+    .returning();
 
   res.status(201).json(formatClient(user));
 });
@@ -126,41 +165,57 @@ router.get("/admin/clients/:id", async (req, res) => {
   if (!adminId) return;
 
   const id = parseInt(req.params.id);
-  const [user] = await db.select().from(usersTable).where(and(eq(usersTable.id, id), eq(usersTable.role, "client")));
-  if (!user) { res.status(404).json({ error: "Client not found" }); return; }
+  const [user] = await db
+    .select()
+    .from(usersTable)
+    .where(and(eq(usersTable.id, id), eq(usersTable.role, "client")));
+  if (!user) {
+    res.status(404).json({ error: "Client not found" });
+    return;
+  }
 
-  const clientProducts = await db.select({ id: productsTable.id }).from(productsTable).where(eq(productsTable.userId, id));
+  const clientProducts = await db
+    .select({ id: productsTable.id })
+    .from(productsTable)
+    .where(eq(productsTable.userId, id));
   const clientProductIds = clientProducts.map((p) => p.id);
-  const billingHistory = await db.select().from(billingRecordsTable)
-    .where(clientProductIds.length > 0
-      ? inArray(billingRecordsTable.productId, clientProductIds)
-      : sql`false`)
+  const billingHistory = await db
+    .select()
+    .from(billingRecordsTable)
+    .where(
+      clientProductIds.length > 0
+        ? inArray(billingRecordsTable.productId, clientProductIds)
+        : sql`false`,
+    )
     .orderBy(desc(billingRecordsTable.createdAt))
     .limit(20);
 
-  const records = await db.select({
-    record: messageRecordsTable,
-    senderId: tasksTable.senderId,
-    messageContent: tasksTable.messageContent,
-  })
+  const records = await db
+    .select({
+      record: messageRecordsTable,
+      senderId: tasksTable.senderId,
+      messageContent: tasksTable.messageContent,
+    })
     .from(messageRecordsTable)
     .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
-    .where(clientProductIds.length > 0
-      ? inArray(messageRecordsTable.productId, clientProductIds)
-      : sql`false`)
+    .where(
+      clientProductIds.length > 0
+        ? inArray(messageRecordsTable.productId, clientProductIds)
+        : sql`false`,
+    )
     .orderBy(desc(messageRecordsTable.createdAt))
     .limit(20);
 
   res.json({
     ...formatClient(user),
-    billing: billingHistory.map(b => ({
+    billing: billingHistory.map((b) => ({
       id: b.id,
       type: b.type,
       amount: Number(b.amount),
       description: b.description,
       createdAt: b.createdAt,
     })),
-    records: records.map(r => ({
+    records: records.map((r) => ({
       id: r.record.id,
       recipient: r.record.recipient,
       senderId: r.senderId || "",
@@ -177,8 +232,21 @@ router.put("/admin/clients/:id", async (req, res) => {
   if (!adminId) return;
 
   const id = parseInt(req.params.id);
-  const { username, email, phone, companyName, smsRate, status, permissions, password,
-    smppHost, smppPort, smppSystemId, smppPassword, httpApiKey } = req.body;
+  const {
+    username,
+    email,
+    phone,
+    companyName,
+    smsRate,
+    status,
+    permissions,
+    password,
+    smppHost,
+    smppPort,
+    smppSystemId,
+    smppPassword,
+    httpApiKey,
+  } = req.body;
 
   const updates: Record<string, any> = {};
   if (username !== undefined) updates.username = username;
@@ -187,18 +255,30 @@ router.put("/admin/clients/:id", async (req, res) => {
   if (companyName !== undefined) updates.companyName = companyName || null;
   if (smsRate !== undefined) updates.smsRate = String(smsRate);
   if (status !== undefined) updates.status = status;
-  if (permissions !== undefined) updates.permissions = JSON.stringify(permissions);
+  if (permissions !== undefined)
+    updates.permissions = JSON.stringify(getClientPermissions(permissions));
   if (password) updates.password = await hashPassword(password);
   if (smppHost !== undefined) updates.smppHost = smppHost || null;
   if (smppPort !== undefined) updates.smppPort = smppPort || null;
   if (smppSystemId !== undefined) updates.smppSystemId = smppSystemId || null;
-  if (smppPassword !== undefined && smppPassword !== "" && smppPassword !== "configured") {
+  if (
+    smppPassword !== undefined &&
+    smppPassword !== "" &&
+    smppPassword !== "configured"
+  ) {
     updates.smppPassword = smppPassword;
   }
   if (httpApiKey !== undefined) updates.httpApiKey = httpApiKey || null;
 
-  const [updated] = await db.update(usersTable).set(updates).where(eq(usersTable.id, id)).returning();
-  if (!updated) { res.status(404).json({ error: "Client not found" }); return; }
+  const [updated] = await db
+    .update(usersTable)
+    .set(updates)
+    .where(eq(usersTable.id, id))
+    .returning();
+  if (!updated) {
+    res.status(404).json({ error: "Client not found" });
+    return;
+  }
 
   res.json(formatClient(updated));
 });
@@ -208,7 +288,9 @@ router.delete("/admin/clients/:id", async (req, res) => {
   if (!adminId) return;
 
   const id = parseInt(req.params.id);
-  await db.delete(usersTable).where(and(eq(usersTable.id, id), eq(usersTable.role, "client")));
+  await db
+    .delete(usersTable)
+    .where(and(eq(usersTable.id, id), eq(usersTable.role, "client")));
   res.json({ success: true });
 });
 
@@ -218,13 +300,28 @@ router.post("/admin/clients/:id/balance", async (req, res) => {
 
   const id = parseInt(req.params.id);
   const { amount, description } = req.body;
-  if (typeof amount !== "number") { res.status(400).json({ error: "amount required (number, can be negative to deduct)" }); return; }
+  if (typeof amount !== "number") {
+    res
+      .status(400)
+      .json({ error: "amount required (number, can be negative to deduct)" });
+    return;
+  }
 
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, id));
-  if (!user) { res.status(404).json({ error: "Client not found" }); return; }
+  const [user] = await db
+    .select()
+    .from(usersTable)
+    .where(eq(usersTable.id, id));
+  if (!user) {
+    res.status(404).json({ error: "Client not found" });
+    return;
+  }
 
   const newBalance = Number(user.balance) + amount;
-  const [updated] = await db.update(usersTable).set({ balance: String(Math.max(0, newBalance)) }).where(eq(usersTable.id, id)).returning();
+  const [updated] = await db
+    .update(usersTable)
+    .set({ balance: String(Math.max(0, newBalance)) })
+    .where(eq(usersTable.id, id))
+    .returning();
 
   const products = await db.select().from(productsTable).limit(1);
   if (products.length > 0) {
@@ -233,7 +330,11 @@ router.post("/admin/clients/:id/balance", async (req, res) => {
       type: amount >= 0 ? "recharge" : "sms",
       amount: String(Math.abs(amount)),
       messageCount: 0,
-      description: description ?? (amount >= 0 ? `Admin top-up for ${user.username}` : `Admin deduction for ${user.username}`),
+      description:
+        description ??
+        (amount >= 0
+          ? `Admin top-up for ${user.username}`
+          : `Admin deduction for ${user.username}`),
     });
   }
 
@@ -244,7 +345,10 @@ router.post("/admin/clients/:id/balance", async (req, res) => {
 router.get("/admin/channels", async (req, res) => {
   const adminId = await requireAdmin(req, res);
   if (!adminId) return;
-  const channels = await db.select().from(channelsTable).orderBy(desc(channelsTable.createdAt));
+  const channels = await db
+    .select()
+    .from(channelsTable)
+    .orderBy(desc(channelsTable.createdAt));
   res.json(channels);
 });
 
@@ -252,24 +356,38 @@ router.post("/admin/channels", async (req, res) => {
   const adminId = await requireAdmin(req, res);
   if (!adminId) return;
 
-  const { name, protocol, host, port, username, password, maxBindings, channelType } = req.body;
+  const {
+    name,
+    protocol,
+    host,
+    port,
+    username,
+    password,
+    maxBindings,
+    channelType,
+  } = req.body;
   if (!name || !host || !port || !username || !password) {
-    res.status(400).json({ error: "name, host, port, username, password are required" });
+    res
+      .status(400)
+      .json({ error: "name, host, port, username, password are required" });
     return;
   }
 
-  const [channel] = await db.insert(channelsTable).values({
-    name,
-    protocol: protocol ?? "SMPP",
-    host,
-    port: Number(port),
-    username,
-    password,
-    maxBindings: Number(maxBindings ?? 5),
-    channelType: channelType ?? "transmitter",
-    status: "active",
-    productId: null,
-  }).returning();
+  const [channel] = await db
+    .insert(channelsTable)
+    .values({
+      name,
+      protocol: protocol ?? "SMPP",
+      host,
+      port: Number(port),
+      username,
+      password,
+      maxBindings: Number(maxBindings ?? 5),
+      channelType: channelType ?? "transmitter",
+      status: "active",
+      productId: null,
+    })
+    .returning();
 
   res.status(201).json(channel);
 });
@@ -279,7 +397,17 @@ router.put("/admin/channels/:id", async (req, res) => {
   if (!adminId) return;
 
   const id = parseInt(req.params.id);
-  const { name, protocol, host, port, username, password, maxBindings, channelType, status } = req.body;
+  const {
+    name,
+    protocol,
+    host,
+    port,
+    username,
+    password,
+    maxBindings,
+    channelType,
+    status,
+  } = req.body;
 
   const updates: Record<string, any> = {};
   if (name !== undefined) updates.name = name;
@@ -292,8 +420,15 @@ router.put("/admin/channels/:id", async (req, res) => {
   if (channelType !== undefined) updates.channelType = channelType;
   if (status !== undefined) updates.status = status;
 
-  const [updated] = await db.update(channelsTable).set(updates).where(eq(channelsTable.id, id)).returning();
-  if (!updated) { res.status(404).json({ error: "Channel not found" }); return; }
+  const [updated] = await db
+    .update(channelsTable)
+    .set(updates)
+    .where(eq(channelsTable.id, id))
+    .returning();
+  if (!updated) {
+    res.status(404).json({ error: "Channel not found" });
+    return;
+  }
   res.json(updated);
 });
 
@@ -314,33 +449,39 @@ router.get("/admin/records", async (req, res) => {
   const pageSize = parseInt(String(req.query.pageSize ?? 20));
   const sendResult = req.query.sendResult as string | undefined;
 
-  const conditions = sendResult ? [eq(messageRecordsTable.sendResult, sendResult as any)] : [];
+  const conditions = sendResult
+    ? [eq(messageRecordsTable.sendResult, sendResult as any)]
+    : [];
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-  const records = await db.select({
-    record: messageRecordsTable,
-    taskName: tasksTable.name,
-    messageContent: tasksTable.messageContent,
-    senderId: tasksTable.senderId,
-    productName: productsTable.name,
-    clientId: usersTable.id,
-    clientName: usersTable.username,
-    clientCompany: usersTable.companyName,
-    appId: usersTable.httpApiKey,
-    apiKey: usersTable.smppSystemId,
-    apiSecret: usersTable.smppPassword,
-  })
+  const records = await db
+    .select({
+      record: messageRecordsTable,
+      taskName: tasksTable.name,
+      messageContent: tasksTable.messageContent,
+      senderId: tasksTable.senderId,
+      productName: productsTable.name,
+      clientId: usersTable.id,
+      clientName: usersTable.username,
+      clientCompany: usersTable.companyName,
+      appId: usersTable.httpApiKey,
+      apiKey: usersTable.smppSystemId,
+      apiSecret: usersTable.smppPassword,
+    })
     .from(messageRecordsTable)
     .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
-    .leftJoin(productsTable, eq(messageRecordsTable.productId, productsTable.id))
+    .leftJoin(
+      productsTable,
+      eq(messageRecordsTable.productId, productsTable.id),
+    )
     .leftJoin(usersTable, eq(productsTable.userId, usersTable.id))
     .where(whereClause)
     .orderBy(desc(messageRecordsTable.createdAt))
     .limit(pageSize)
     .offset((page - 1) * pageSize);
 
-  const reportCandidates = records.filter((r) =>
-    r.record.sendResult === "submitted",
+  const reportCandidates = records.filter(
+    (r) => r.record.sendResult === "submitted",
   );
   const groups = new Map<string, typeof reportCandidates>();
   for (const row of reportCandidates) {
@@ -364,11 +505,14 @@ router.get("/admin/records", async (req, res) => {
     for (const row of group) {
       const report = reports.get(row.record.messageId);
       if (!report) continue;
-      await db.update(messageRecordsTable).set({
-        sendResult: report.sendResult,
-        deliveredAt: report.deliveredAt,
-        failReason: report.failReason,
-      }).where(eq(messageRecordsTable.id, row.record.id));
+      await db
+        .update(messageRecordsTable)
+        .set({
+          sendResult: report.sendResult,
+          deliveredAt: report.deliveredAt,
+          failReason: report.failReason,
+        })
+        .where(eq(messageRecordsTable.id, row.record.id));
       row.record.sendResult = report.sendResult;
       row.record.deliveredAt = report.deliveredAt;
       row.record.failReason = report.failReason;
@@ -382,12 +526,13 @@ router.get("/admin/records", async (req, res) => {
   );
   await refreshTaskCounters(records.map((row) => row.record.taskId));
 
-  const totalRows = await db.select({ count: sql<number>`count(*)` })
+  const totalRows = await db
+    .select({ count: sql<number>`count(*)` })
     .from(messageRecordsTable)
     .where(whereClause);
 
   res.json({
-    data: records.map(r => ({
+    data: records.map((r) => ({
       id: r.record.id,
       clientId: r.clientId,
       clientName: r.clientName ?? "—",

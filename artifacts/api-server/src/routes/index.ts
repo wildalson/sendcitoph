@@ -14,7 +14,10 @@ const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(authRouter);
+import studioRouter,{receipts} from "./studio";
+router.use(receipts);
 router.use(requireAuth);
+router.use(studioRouter);
 router.use(productsRouter);
 router.use(channelsRouter);
 router.use(tasksRouter);

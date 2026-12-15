@@ -14,6 +14,8 @@ export const messageRecordsTable = pgTable("message_records", {
       "submitted",
       "delivered",
       "failed",
+      "simulated",
+      "unknown",
     ],
   }).notNull().default("submitted"),
   failReason: text("fail_reason"),

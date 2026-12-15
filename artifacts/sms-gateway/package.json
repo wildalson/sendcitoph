@@ -75,7 +75,8 @@
     "zod": "catalog:"
   },
   "dependencies": {
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "@workspace/api-zod": "workspace:*"
   },
   "optionalDependencies": {
     "@rollup/rollup-darwin-arm64": "^4.60.3"

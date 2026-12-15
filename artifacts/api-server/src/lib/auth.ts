@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import crypto from "crypto";
 import { SignJWT, jwtVerify, type JWTPayload } from "jose";
 import { db, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 const LEGACY_PASSWORD_SALT = "sms_gateway_salt";
 const TOKEN_TTL = "12h";
@@ -18,7 +18,10 @@ function tokenSecret() {
 }
 
 export function legacyHashPassword(password: string) {
-  return crypto.createHash("sha256").update(password + LEGACY_PASSWORD_SALT).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(password + LEGACY_PASSWORD_SALT)
+    .digest("hex");
 }
 
 export async function hashPassword(password: string) {
@@ -26,21 +29,46 @@ export async function hashPassword(password: string) {
 }
 
 export async function verifyPassword(password: string, storedHash: string) {
-  if (storedHash.startsWith("$2a$") || storedHash.startsWith("$2b$") || storedHash.startsWith("$2y$")) {
+  if (
+    storedHash.startsWith("$2a$") ||
+    storedHash.startsWith("$2b$") ||
+    storedHash.startsWith("$2y$")
+  ) {
     return bcrypt.compare(password, storedHash);
   }
   return storedHash === legacyHashPassword(password);
 }
 
 export function isLegacyPasswordHash(storedHash: string) {
-  return !storedHash.startsWith("$2a$") && !storedHash.startsWith("$2b$") && !storedHash.startsWith("$2y$");
+  return (
+    !storedHash.startsWith("$2a$") &&
+    !storedHash.startsWith("$2b$") &&
+    !storedHash.startsWith("$2y$")
+  );
 }
 
-export async function generateToken(userId: number) {
-  return new SignJWT({ sub: String(userId) })
+export async function policy(id: number) {
+  const result = await db.execute(
+    sql`select * from security where owner=${id}`,
+  );
+  return result.rows?.[0] as
+    | {
+        version: number;
+        minutes: number;
+        totp?: string;
+        google?: string;
+        recovery?: string;
+      }
+    | undefined;
+}
+export async function generateToken(
+  userId: number,
+  settings?: Awaited<ReturnType<typeof policy>>,
+) {
+  return new SignJWT({ sub: String(userId), version: settings?.version ?? 0 })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
-    .setExpirationTime(TOKEN_TTL)
+    .setExpirationTime(settings ? settings.minutes + "m" : TOKEN_TTL)
     .sign(tokenSecret());
 }
 
@@ -50,18 +78,29 @@ export async function getAuthUserFromRequest(req: Request) {
 
   const token = authHeader.slice(7);
   try {
-    const { payload } = await jwtVerify(token, tokenSecret()) as { payload: JWTPayload & { sub: string } };
+    const { payload } = (await jwtVerify(token, tokenSecret())) as {
+      payload: JWTPayload & { sub: string };
+    };
     const userId = Number(payload.sub);
     if (!userId) return null;
-    const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId));
+    const [user] = await db
+      .select()
+      .from(usersTable)
+      .where(eq(usersTable.id, userId));
     if (!user || user.status === "suspended") return null;
+    if ((payload.version ?? 0) !== ((await policy(user.id))?.version ?? 0))
+      return null;
     return user;
   } catch {
     return null;
   }
 }
 
-export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   const user = await getAuthUserFromRequest(req);
   if (!user) {
     res.status(401).json({ error: "Unauthorized" });
@@ -71,7 +110,11 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   next();
 }
 
-export async function requireAdmin(req: Request, res: Response, next?: NextFunction): Promise<number | null> {
+export async function requireAdmin(
+  req: Request,
+  res: Response,
+  next?: NextFunction,
+): Promise<number | null> {
   const user = await getAuthUserFromRequest(req);
   if (!user) {
     res.status(401).json({ error: "Unauthorized" });
@@ -87,7 +130,9 @@ export async function requireAdmin(req: Request, res: Response, next?: NextFunct
 }
 
 export function getClientIp(req: Request) {
-  return String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "")
+  return String(
+    req.headers["x-forwarded-for"] || req.socket.remoteAddress || "",
+  )
     .split(",")[0]
     .trim();
 }

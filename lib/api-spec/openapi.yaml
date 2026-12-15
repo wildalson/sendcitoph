@@ -283,7 +283,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [pending, sending, completed, failed]
+            enum: [pending, sending, completed, failed, cancelled]
         - name: productId
           in: query
           schema:
@@ -361,7 +361,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [submitted, delivered, failed]
+            enum: [submitted, delivered, failed, unknown, simulated]
         - name: productId
           in: query
           schema:
@@ -679,7 +679,7 @@ components:
           type: string
         status:
           type: string
-          enum: [pending, sending, completed, failed]
+          enum: [pending, sending, completed, failed, cancelled]
         totalRecipients:
           type: integer
         sentCount:
@@ -769,7 +769,7 @@ components:
           type: string
         sendResult:
           type: string
-          enum: [submitted, delivered, failed]
+          enum: [submitted, delivered, failed, unknown, simulated]
         failReason:
           type: string
           nullable: true

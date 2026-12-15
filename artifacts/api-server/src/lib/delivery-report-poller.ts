@@ -1,8 +1,20 @@
-import { db, messageRecordsTable, productsTable, tasksTable, usersTable } from "@workspace/db";
+import {
+  connections,
+  db,
+  details,
+  messageRecordsTable,
+  productsTable,
+  usersTable,
+} from "@workspace/db";
 import { and, eq, gte } from "drizzle-orm";
+import { open } from "./vault";
+import { gatewaySchema } from "@workspace/api-zod/studio";
 import { logger } from "./logger";
 import { fetchLaafficReports } from "./laaffic-reports";
-import { chargeDeliveredRecords, refreshTaskCounters } from "./delivery-charging";
+import {
+  chargeDeliveredRecords,
+  refreshTaskCounters,
+} from "./delivery-charging";
 
 const POLL_INTERVAL_MS = 60_000;
 const LOOKBACK_DAYS = 7;
@@ -14,25 +26,46 @@ export async function pollDeliveryReports() {
 
   try {
     const lookback = new Date(Date.now() - LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
-    const rows = await db.select({
-      record: messageRecordsTable,
-      appId: usersTable.httpApiKey,
-      apiKey: usersTable.smppSystemId,
-      apiSecret: usersTable.smppPassword,
-    })
+    const rows = await db
+      .select({
+        record: messageRecordsTable,
+        gateway: details.gateway,
+        connection: connections,
+        owner: usersTable.id,
+        appId: usersTable.httpApiKey,
+        apiKey: usersTable.smppSystemId,
+        apiSecret: usersTable.smppPassword,
+      })
       .from(messageRecordsTable)
-      .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
-      .leftJoin(productsTable, eq(messageRecordsTable.productId, productsTable.id))
+      .leftJoin(details, eq(details.record, messageRecordsTable.id))
+      .leftJoin(connections, eq(details.gateway, connections.id))
+      .leftJoin(
+        productsTable,
+        eq(messageRecordsTable.productId, productsTable.id),
+      )
       .leftJoin(usersTable, eq(productsTable.userId, usersTable.id))
-      .where(and(
-        eq(messageRecordsTable.sendResult, "submitted"),
-        gte(messageRecordsTable.createdAt, lookback),
-      ));
+      .where(
+        and(
+          eq(messageRecordsTable.sendResult, "submitted"),
+          gte(messageRecordsTable.createdAt, lookback),
+        ),
+      );
 
     const groups = new Map<string, typeof rows>();
     for (const row of rows) {
-      const key = `${row.appId ?? ""}:${row.apiKey ?? ""}:${row.apiSecret ?? ""}`;
-      groups.set(key, [...(groups.get(key) ?? []), row]);
+      if (
+        row.gateway &&
+        row.gateway !== "account" &&
+        (!row.connection ||
+          row.connection.owner !== row.owner ||
+          gatewaySchema.safeParse(row.connection.data).data?.protocol !==
+            "Laaffic")
+      )
+        continue;
+      const key = `${row.owner}:${row.gateway ?? "account"}`;
+      const group = groups.get(key) ?? [];
+      group.push(row);
+      groups.set(key, group);
     }
 
     const changedTaskIds: number[] = [];
@@ -40,31 +73,51 @@ export async function pollDeliveryReports() {
 
     for (const group of groups.values()) {
       const first = group[0];
-      if (!first?.appId || !first.apiKey || !first.apiSecret) {
+      let reports;
+      try {
+        const secret = first.connection ? open(first.connection.secret) : null;
+        const appId = secret?.app ?? first.appId;
+        const apiKey = secret?.key ?? first.apiKey;
+        const apiSecret = secret?.password ?? first.apiSecret;
+        if (!appId || !apiKey || !apiSecret) continue;
+        reports = await fetchLaafficReports(
+          { appId, apiKey, apiSecret },
+          group.map((r) => r.record.messageId),
+        );
+      } catch {
+        logger.warn(
+          { gateway: first.gateway ?? "account", owner: first.owner },
+          "Could not query delivery reports",
+        );
         continue;
       }
-
-      const reports = await fetchLaafficReports(
-        {
-          appId: first.appId,
-          apiKey: first.apiKey,
-          apiSecret: first.apiSecret,
-        },
-        group.map((r) => r.record.messageId),
-      );
-
       const updates = group
         .map((row) => ({ row, report: reports.get(row.record.messageId) }))
-        .filter((item): item is { row: typeof group[number]; report: NonNullable<typeof item.report> } =>
-          Boolean(item.report),
+        .filter(
+          (
+            item,
+          ): item is {
+            row: (typeof group)[number];
+            report: NonNullable<typeof item.report>;
+          } => Boolean(item.report),
         );
 
       for (const { row, report } of updates) {
-        await db.update(messageRecordsTable).set({
-          sendResult: report.sendResult,
-          deliveredAt: report.deliveredAt,
-          failReason: report.failReason,
-        }).where(eq(messageRecordsTable.id, row.record.id));
+        const [changed] = await db
+          .update(messageRecordsTable)
+          .set({
+            sendResult: report.sendResult,
+            deliveredAt: report.deliveredAt,
+            failReason: report.failReason,
+          })
+          .where(
+            and(
+              eq(messageRecordsTable.id, row.record.id),
+              eq(messageRecordsTable.sendResult, "submitted"),
+            ),
+          )
+          .returning({ id: messageRecordsTable.id });
+        if (!changed) continue;
         changedTaskIds.push(row.record.taskId);
         if (report.sendResult === "delivered") {
           deliveredRecordIds.push(row.record.id);
@@ -76,9 +129,15 @@ export async function pollDeliveryReports() {
       try {
         await chargeDeliveredRecords(deliveredRecordIds);
         await refreshTaskCounters(changedTaskIds);
-        logger.info({ updated: changedTaskIds.length }, "Delivery reports refreshed");
+        logger.info(
+          { updated: changedTaskIds.length },
+          "Delivery reports refreshed",
+        );
       } catch (err) {
-        logger.error({ err, recordIds: deliveredRecordIds }, "Failed to charge delivered records");
+        logger.error(
+          { err, recordIds: deliveredRecordIds },
+          "Failed to charge delivered records",
+        );
       }
     }
   } catch (err) {

@@ -9,6 +9,7 @@ type LaafficCredentials = {
 type SendMessageInput = {
   recipient: string;
   content: string;
+  senderId?:string;
 };
 
 export type LaafficSendResult = {
@@ -96,10 +97,12 @@ export async function sendMessagesOverLaafficHttp(
     if (!headers) continue;
 
     const response = await fetch("https://api.laaffic.com/v3/sendSms", {
+      signal:AbortSignal.timeout(20000),
       method: "POST",
       headers,
       body: JSON.stringify({
         appId: credentials.appId,
+        senderId: batch[0]?.senderId || undefined,
         numbers: batch.map((m) => m.recipient).join(","),
         content: batch[0]?.content ?? "",
       }),

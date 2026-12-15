@@ -58,6 +58,7 @@ app.use(cors({
     callback(null, false);
   },
 }));
+app.use("/api/studio",express.json({limit:"16mb"}));
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use((req, _res, next) => {

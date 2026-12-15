@@ -171,6 +171,7 @@ export const TaskStatus = {
   pending: "pending",
   sending: "sending",
   completed: "completed",
+  cancelled: "cancelled",
   failed: "failed",
 } as const;
 
@@ -217,6 +218,8 @@ export type MessageRecordSendResult =
 
 export const MessageRecordSendResult = {
   submitted: "submitted",
+  unknown: "unknown",
+  simulated: "simulated",
   delivered: "delivered",
   failed: "failed",
 } as const;
@@ -308,6 +311,7 @@ export const ListTasksStatus = {
   pending: "pending",
   sending: "sending",
   completed: "completed",
+  cancelled: "cancelled",
   failed: "failed",
 } as const;
 
@@ -326,6 +330,8 @@ export type ListRecordsSendResult =
 
 export const ListRecordsSendResult = {
   submitted: "submitted",
+  unknown: "unknown",
+  simulated: "simulated",
   delivered: "delivered",
   failed: "failed",
 } as const;

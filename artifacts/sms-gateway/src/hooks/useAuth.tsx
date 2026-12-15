@@ -1,4 +1,11 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  ReactNode,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { setAuthTokenGetter } from "@workspace/api-client-react";
 
 interface AuthUser {
@@ -10,6 +17,7 @@ interface AuthUser {
   role: "admin" | "client";
   status: "active" | "suspended";
   smsRate: number;
+  permissions?: import("@workspace/api-zod/permissions").PermissionMap;
   balance: number;
   emailVerified: boolean;
   phoneVerified: boolean;
@@ -24,7 +32,7 @@ interface AuthUser {
 interface AuthContextType {
   user: AuthUser | null;
   token: string | null;
-  login: (token: string, user: AuthUser) => void;
+  login: (token: string, user: AuthUser, remember?: boolean) => void;
   logout: () => void;
   updateUser: (user: AuthUser) => void;
   isLoading: boolean;
@@ -37,8 +45,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const cache = useQueryClient();
+  const storage = sessionStorage.getItem("sms_token")
+    ? sessionStorage
+    : localStorage;
   useEffect(() => {
-    const stored = localStorage.getItem("sms_token");
+    const stored = storage.getItem("sms_token");
     if (!stored) {
       setIsLoading(false);
       return;
@@ -48,50 +60,66 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthTokenGetter(() => stored);
 
     fetch("/api/auth/me", { headers: { Authorization: `Bearer ${stored}` } })
-      .then(r => (r.ok ? r.json() : null))
-      .then(fresh => {
+      .then((r) => (r.ok ? r.json() : null))
+      .then((fresh) => {
         if (fresh) {
           setUser(fresh);
-          localStorage.setItem("sms_user", JSON.stringify(fresh));
+          storage.setItem("sms_user", JSON.stringify(fresh));
         } else {
-          localStorage.removeItem("sms_token");
-          localStorage.removeItem("sms_user");
+          storage.removeItem("sms_token");
+          storage.removeItem("sms_user");
           setToken(null);
           setAuthTokenGetter(null);
         }
       })
       .catch(() => {
-        const storedUser = localStorage.getItem("sms_user");
+        const storedUser = storage.getItem("sms_user");
         if (storedUser) {
-          try { setUser(JSON.parse(storedUser)); } catch { /* ignore */ }
+          try {
+            setUser(JSON.parse(storedUser));
+          } catch {
+            /* ignore */
+          }
         }
       })
       .finally(() => setIsLoading(false));
   }, []);
 
-  function login(newToken: string, newUser: AuthUser) {
+  function login(
+    newToken: string,
+    newUser: AuthUser,
+    remember = !!localStorage.getItem("sms_token"),
+  ) {
+    if (user?.id !== newUser.id) cache.clear();
+    const storage = remember ? localStorage : sessionStorage;
+    const other = remember ? sessionStorage : localStorage;
+    other.removeItem("sms_user");
+    other.removeItem("sms_token");
     setToken(newToken);
     setUser(newUser);
-    localStorage.setItem("sms_token", newToken);
-    localStorage.setItem("sms_user", JSON.stringify(newUser));
+    storage.setItem("sms_token", newToken);
+    storage.setItem("sms_user", JSON.stringify(newUser));
     setAuthTokenGetter(() => newToken);
   }
 
   function logout() {
+    cache.clear();
     setToken(null);
     setUser(null);
-    localStorage.removeItem("sms_token");
-    localStorage.removeItem("sms_user");
+    storage.removeItem("sms_token");
+    storage.removeItem("sms_user");
     setAuthTokenGetter(null);
   }
 
   function updateUser(newUser: AuthUser) {
     setUser(newUser);
-    localStorage.setItem("sms_user", JSON.stringify(newUser));
+    storage.setItem("sms_user", JSON.stringify(newUser));
   }
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, updateUser, isLoading }}>
+    <AuthContext.Provider
+      value={{ user, token, login, logout, updateUser, isLoading }}
+    >
       {children}
     </AuthContext.Provider>
   );
