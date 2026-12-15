@@ -1,6 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 type Database = typeof import("@workspace/db");
 type Charging = typeof import("../lib/delivery-charging");
@@ -36,6 +44,7 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
     });
 
     afterEach(async () => {
+      vi.unstubAllEnvs();
       for (const f of fixtures.splice(0)) {
         await db.transaction(async (tx) => {
           await tx
@@ -46,11 +55,11 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
             .where(eq(tables.billingRecordsTable.productId, f.product));
           await tx
             .delete(tables.messageRecordsTable)
-            .where(eq(tables.messageRecordsTable.taskId, f.task));
-          await tx.delete(tables.jobs).where(eq(tables.jobs.id, f.job));
+            .where(eq(tables.messageRecordsTable.productId, f.product));
+          await tx.delete(tables.jobs).where(eq(tables.jobs.owner, f.owner));
           await tx
             .delete(tables.tasksTable)
-            .where(eq(tables.tasksTable.id, f.task));
+            .where(eq(tables.tasksTable.productId, f.product));
           await tx
             .delete(tables.productsTable)
             .where(eq(tables.productsTable.id, f.product));
@@ -196,6 +205,116 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
         ]);
       return { wallet, product, task, job, messages, ledger, audit };
     }
+
+    it("uses a common wallet for API and portal traffic and preserves HTTP idempotency", async () => {
+      vi.stubEnv("ORBIT_A2P_ENABLED", "true");
+      vi.stubEnv("ORBIT_SANDBOX_ONLY", "false");
+      const { queueA2p, legacyQueue } = await import("../routes/studio");
+      const f = await createFixture("0.246914");
+      const appId = randomUUID(),
+        gateway = randomUUID(),
+        key = randomUUID();
+      const number = "+12025550100";
+      const [account] = await db
+        .update(tables.usersTable)
+        .set({
+          permissions: JSON.stringify({
+            accessApiCredentials: true,
+            sendSms: true,
+          }),
+        })
+        .where(eq(tables.usersTable.id, f.owner))
+        .returning();
+      await db
+        .insert(tables.a2pAccounts)
+        .values({
+          owner: f.owner,
+          product: f.product,
+          systemId: appId,
+          httpHash: "test-hash",
+          smppHash: "unavailable",
+          accountType: "HTTP",
+          enabled: true,
+          tps: 10,
+        });
+      await db
+        .insert(tables.studio)
+        .values({
+          owner: f.owner,
+          revision: 0,
+          data: {
+            contacts: [
+              {
+                phone: number,
+                firstName: "",
+                lastName: "",
+                company: "",
+                city: "",
+                custom1: "",
+                tags: "",
+                lists: [],
+                consent: "Subscribed",
+              },
+            ],
+          },
+        });
+      // Admission only. This fixture never starts a queue or contacts a provider.
+      await db
+        .insert(tables.connections)
+        .values({
+          id: gateway,
+          owner: f.owner,
+          secret: "not-usable",
+          data: {
+            id: gateway,
+            name: "fixture",
+            protocol: "HTTPS",
+            host: "https://example.invalid/sms",
+            port: 443,
+            countries: "ALL",
+            priority: 1,
+            rate: 0.05,
+            enabled: true,
+            sender: "",
+          },
+        });
+      const accept = (body: string) =>
+        queueA2p(
+          f.owner,
+          appId,
+          "test-hash",
+          "HTTP",
+          "192.0.2.1",
+          number,
+          body,
+          key,
+        );
+      const accepted = await Promise.all([accept("one"), accept("one")]);
+      expect(new Set(accepted.map((a) => a.messageId)).size).toBe(1);
+      expect(accepted.filter((a) => a.duplicate).length).toBe(1);
+      await expect(accept("two")).rejects.toMatchObject({ status: 409 });
+      const portal = (body: string) =>
+        legacyQueue(
+          account,
+          {
+            id: randomUUID(),
+            product: f.product,
+            name: "portal",
+            sender: "",
+            body,
+            numbers: number,
+            lists: [],
+            gateway: "test",
+            consent: false,
+          },
+          new Date(),
+        );
+      await expect(portal("a".repeat(161))).rejects.toThrow(/Insufficient/);
+      expect((await snapshot(f)).wallet.reserved).toBe(rate);
+      await portal("one");
+      expect((await snapshot(f)).wallet.reserved).toBe("0.246914");
+      await expect(portal("one")).rejects.toThrow(/Insufficient/);
+    });
 
     it("admits only one concurrent reservation when funds cover exactly one", async () => {
       const f = await createFixture("0.370371");

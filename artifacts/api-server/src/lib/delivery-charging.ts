@@ -31,7 +31,7 @@ export async function reserveCredit(tx: Tx, owner: number, units: number) {
         sql`${users.balance} - ${users.reservedBalance} >= ${amount}`,
       ),
     )
-    .returning({ rate: users.smsRate, amount: sql<string>`${amount}::text` });
+    .returning({ rate: users.smsRate, amount: sql<string>`(${amount})::text` });
   return row;
 }
 
@@ -51,7 +51,7 @@ export async function allocateCredit(tx: Tx, id: string, units: number) {
         sql`${jobs.unallocated} >= ${cost}`,
       ),
     )
-    .returning({ amount: sql<string>`${cost}::text` });
+    .returning({ amount: sql<string>`(${cost})::text` });
   if (!row) throw Error("Invalid or missing job hold");
   return row.amount;
 }
@@ -166,12 +166,10 @@ export async function settleRecord(tx: Tx, id: number, update: Resolution) {
     })
     .where(eq(records.id, id));
   if (update.admin)
-    await tx
-      .insert(events)
-      .values({
-        owner: row.owner,
-        action: `Admin #${update.admin.id} reconciled record #${id} as ${update.outcome}. Supplier reference: ${update.admin.reference}`,
-      });
+    await tx.insert(events).values({
+      owner: row.owner,
+      action: `Admin #${update.admin.id} reconciled record #${id} as ${update.outcome}. Supplier reference: ${update.admin.reference}`,
+    });
   // At dispatch end the worker refreshes the full task once. Avoid an O(n²)
   // scan when an entire campaign is rejected before submission.
   if (!update.rejectedBeforeAcceptance)

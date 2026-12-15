@@ -704,6 +704,15 @@ router.post("/studio", async (req, res) => {
               previous.host !== g.host ||
               previous.port !== g.port
             ) {
+              // Wait for an in-progress supplier attempt to finish recording its route.
+              // READ COMMITTED then takes a fresh snapshot for the pending check.
+              await tx
+                .select({ id: connections.id })
+                .from(connections)
+                .where(
+                  and(eq(connections.id, g.id), eq(connections.owner, owner)),
+                )
+                .for("update");
               const [pending] = await tx
                 .select({ id: details.record })
                 .from(details)
@@ -1097,15 +1106,13 @@ async function dispatch(job: typeof jobs.$inferSelect) {
           inFlight: true,
         })
         .returning();
-      await tx
-        .insert(details)
-        .values({
-          record: rec.id,
-          content: m?.content ?? c.body,
-          gateway: "",
-          sender: c.sender,
-          estimate: "0",
-        });
+      await tx.insert(details).values({
+        record: rec.id,
+        content: m?.content ?? c.body,
+        gateway: "",
+        sender: c.sender,
+        estimate: "0",
+      });
       return rec;
     });
     let resultStatus: "unknown" | "submitted" | "failed" | "simulated" =
