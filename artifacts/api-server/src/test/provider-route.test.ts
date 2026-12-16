@@ -168,7 +168,7 @@ describe("aggregator routes", () => {
     );
   });
 
-  it("leaves the sender empty for the aggregator", () => {
+  it("rejects blank senders before calling the aggregator", () => {
     vi.stubEnv("ORBIT_GATEWAY_HOSTS", "smpp.example.test:2775");
     const route = providerRoute(input, [], false);
     const result = plan(
@@ -186,8 +186,8 @@ describe("aggregator routes", () => {
       stateSchema.parse({}),
       [route],
     );
-    expect(result.error).toBe("");
-    expect(result.messages[0].routes[0].sender).toBe("");
+    expect(result.error).toMatch(/approved Sender ID/);
+    expect(result.messages[0].routes).toHaveLength(0);
   });
 
   it("uses the HTTPS URL port and retains the submission path", () => {

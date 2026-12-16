@@ -744,7 +744,7 @@ components:
           type: string
           format: date-time
           nullable: true
-      required: [name, productId, messageContent, recipients]
+      required: [name, productId, messageContent, senderId, recipients]
 
     MessageRecord:
       type: object

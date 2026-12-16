@@ -171,8 +171,8 @@ export const TaskStatus = {
   pending: "pending",
   sending: "sending",
   completed: "completed",
-  cancelled: "cancelled",
   failed: "failed",
+  cancelled: "cancelled",
 } as const;
 
 export interface Task {
@@ -208,7 +208,7 @@ export interface CreateTaskBody {
   name: string;
   productId: number;
   messageContent: string;
-  senderId?: string;
+  senderId: string;
   recipients: string[];
   scheduledAt?: string | null;
 }
@@ -218,10 +218,10 @@ export type MessageRecordSendResult =
 
 export const MessageRecordSendResult = {
   submitted: "submitted",
-  unknown: "unknown",
-  simulated: "simulated",
   delivered: "delivered",
   failed: "failed",
+  unknown: "unknown",
+  simulated: "simulated",
 } as const;
 
 export interface MessageRecord {
@@ -311,8 +311,8 @@ export const ListTasksStatus = {
   pending: "pending",
   sending: "sending",
   completed: "completed",
-  cancelled: "cancelled",
   failed: "failed",
+  cancelled: "cancelled",
 } as const;
 
 export type ListRecordsParams = {
@@ -330,10 +330,10 @@ export type ListRecordsSendResult =
 
 export const ListRecordsSendResult = {
   submitted: "submitted",
-  unknown: "unknown",
-  simulated: "simulated",
   delivered: "delivered",
   failed: "failed",
+  unknown: "unknown",
+  simulated: "simulated",
 } as const;
 
 export type ListBillingParams = {

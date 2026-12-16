@@ -450,7 +450,8 @@ function Applications({ clientId }: { clientId?: number }) {
               Authorization: Bearer API_KEY.API_SECRET · Idempotency-Key
               required.
             </p>
-            <pre className="bg-background p-3 mt-2 overflow-auto text-xs">{`{"to":"+639XXXXXXXXX","text":"Authorized message","consent":true}`}</pre>
+            <p>Replace YourSID with an approved Sender ID from Compose.</p>
+            <pre className="bg-background p-3 mt-2 overflow-auto text-xs">{`{"to":"+639XXXXXXXXX","from":"YourSID","text":"Authorized message","consent":true}`}</pre>
           </>
         )}
         {(admin ||
@@ -459,7 +460,7 @@ function Applications({ clientId }: { clientId?: number }) {
           )) && (
           <p className="mt-3">
             SMPP 3.4 TLS: use API key as system_id, API secret as password;
-            bind_transceiver for receipts. Use only assigned senders.
+            bind_transceiver for receipts. Set source_addr to an approved Sender ID.
           </p>
         )}
         <p className="text-xs text-muted-foreground mt-2">

@@ -14,6 +14,12 @@ The studio shares the SendcitoPH PostgreSQL database and account system. Follow 
 - Studio backups include custom gateways and workspace settings. Use an off-site PostgreSQL backup for account and transaction recovery. Keep encrypted exports and the vault key in separate storage.
 
 
+## Sender IDs
+
+In **Admin → Sender IDs**, search by client, company, gateway or ID and filter allocations by status. Choose a client and open the workspace to add an ID. Record the carrier approval, countries, optional gateway and optional last valid date. An empty gateway permits any compatible route for the client. The expiry date is inclusive in Philippine time. Suspend an ID temporarily or revoke it to retain its entry for review. A pending or rejected allocation cannot send.
+
+Client campaigns, automations, HTTP and SMPP submissions require an exact approved ID, including in simulations. All eligible recipients must be covered. The worker checks each recipient again before dispatch. Revocation cannot recall a supplier request already in flight.
+
 ## Operator and client accounts
 
 Operators use the admin console to manage client access, balances, routes, Sender ID requests, provider billing and backups. Open a client account and choose **Manage Sender IDs** to record an approval. Set the client's SMS rate per segment in **Account Details**. Under **Configure provider routes**, choose the transport and enter the primary address first. Separate backup addresses with commas. Use one route per aggregator account, with the same credentials across all its hosts. Sandbox saves stay paused.
@@ -23,7 +29,7 @@ Operators use the admin console to manage client access, balances, routes, Sende
 - Keep TLS on for SMPP when available. Plain HTTP and SMPP without TLS send credentials and messages unencrypted. Use them only over a protected private connection with a provider that explicitly requires them.
 - The server tries backups in order on connection failure. It stops after an explicit rejection or an uncertain submission. Check provider records before retrying an uncertain outcome. Operator edits are recorded on the client’s activity history.
 
-Clients use their own messaging portal. The server selects the route automatically. For new routes the aggregator supplies the default sender. Only operators can change Sender IDs. Live SMS requires subscribed audience contacts. To run a test environment that never sends live SMS, set `ORBIT_SANDBOX_ONLY=true` on the API. The permissions on the client account control sending, bulk sending, contact imports, automation, delivery reports, exports and Sender ID access.
+Clients use their own messaging portal. The server selects the route automatically. Select an approved Sender ID in Compose before sending. The list reflects all eligible destinations and the scheduled date. Only operators can change allocations. Live SMS requires subscribed audience contacts. To run a test environment that never sends live SMS, set `ORBIT_SANDBOX_ONLY=true` on the API. The permissions on the client account control sending, bulk sending, contact imports, automation, delivery reports, exports and Sender ID access.
 
 ## Sending messages
 

@@ -1,3 +1,5 @@
+import express from "express";
+import request from "supertest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import {
@@ -225,70 +227,65 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
         })
         .where(eq(tables.usersTable.id, f.owner))
         .returning();
-      await db
-        .insert(tables.a2pAccounts)
-        .values({
-          owner: f.owner,
-          product: f.product,
-          systemId: appId,
-          httpHash: "test-hash",
-          smppHash: "unavailable",
-          accountType: "HTTP",
-          enabled: true,
-          tps: 10,
-        });
-      await db
-        .insert(tables.studio)
-        .values({
-          owner: f.owner,
-          revision: 0,
-          data: {
-            senders: [
-              {
-                name: "ApprovedID",
-                status: "Approved",
-                gateway,
-                countries: "ALL",
-                expiry: "",
-                reference: "",
-                notes: "",
-              },
-            ],
-            contacts: [
-              {
-                phone: number,
-                firstName: "",
-                lastName: "",
-                company: "",
-                city: "",
-                custom1: "",
-                tags: "",
-                lists: [],
-                consent: "Subscribed",
-              },
-            ],
-          },
-        });
+      await db.insert(tables.a2pAccounts).values({
+        owner: f.owner,
+        product: f.product,
+        systemId: appId,
+        httpHash: "test-hash",
+        smppHash: "test-smpp",
+        allowedIps: "192.0.2.1",
+        accountType: "BOTH",
+        enabled: true,
+        tps: 10,
+      });
+      await db.insert(tables.studio).values({
+        owner: f.owner,
+        revision: 0,
+        data: {
+          senders: [
+            {
+              name: "ApprovedID",
+              status: "Approved",
+              gateway,
+              countries: "ALL",
+              expiry: "",
+              reference: "",
+              notes: "",
+            },
+          ],
+          contacts: [
+            {
+              phone: number,
+              firstName: "",
+              lastName: "",
+              company: "",
+              city: "",
+              custom1: "",
+              tags: "",
+              lists: [],
+              consent: "Subscribed",
+            },
+          ],
+        },
+      });
       // Admission only. This fixture never starts a queue or contacts a provider.
-      await db
-        .insert(tables.connections)
-        .values({
+      await db.insert(tables.connections).values({
+        id: gateway,
+        owner: f.owner,
+        secret: "not-usable",
+        data: {
           id: gateway,
-          owner: f.owner,
-          secret: "not-usable",
-          data: {
-            id: gateway,
-            name: "fixture",
-            protocol: "HTTPS",
-            host: "https://example.invalid/sms",
-            port: 443,
-            countries: "ALL",
-            priority: 1,
-            rate: 0.05,
-            enabled: true,
-            sender: "",
-          },
-        });
+          name: "fixture",
+          protocol: "HTTPS",
+          host: "https://example.invalid/sms",
+          port: 443,
+          countries: "ALL",
+          priority: 1,
+          rate: 0.05,
+          enabled: true,
+          sender: "",
+        },
+      });
       const accept = (body: string, sender = "ApprovedID") =>
         queueA2p(
           f.owner,
@@ -302,21 +299,36 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
           0,
           sender,
         );
+      await expect(
+        queueA2p(
+          f.owner,
+          appId,
+          "test-smpp",
+          "SMPP",
+          "192.0.2.1",
+          number,
+          "hello",
+          null,
+          0,
+          "Unapproved",
+        ),
+      ).rejects.toMatchObject({ status: 422 });
       await expect(accept("one", "Unapproved")).rejects.toMatchObject({
         status: 422,
       });
+      await expect(accept("one", "")).rejects.toMatchObject({ status: 422 });
       const accepted = await Promise.all([accept("one"), accept("one")]);
       expect(new Set(accepted.map((a) => a.messageId)).size).toBe(1);
       expect(accepted.filter((a) => a.duplicate).length).toBe(1);
       await expect(accept("two")).rejects.toMatchObject({ status: 409 });
-      const portal = (body: string) =>
+      const portal = (body: string, sender = "ApprovedID") =>
         legacyQueue(
           account,
           {
             id: randomUUID(),
             product: f.product,
             name: "portal",
-            sender: "",
+            sender,
             body,
             numbers: number,
             lists: [],
@@ -325,12 +337,155 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
           },
           new Date(),
         );
+      await expect(portal("one", "Unapproved")).rejects.toThrow(
+        /approved Sender ID/,
+      );
+      await expect(portal("one", "")).rejects.toThrow(/approved Sender ID/);
       await expect(portal("a".repeat(161))).rejects.toThrow(/160 characters/);
       await expect(portal("好".repeat(71))).rejects.toThrow(/Insufficient/);
       expect((await snapshot(f)).wallet.reserved).toBe(rate);
-      await portal("one");
+      expect((await portal("one")).senderId).toBe("ApprovedID");
       expect((await snapshot(f)).wallet.reserved).toBe("0.246914");
       await expect(portal("one")).rejects.toThrow(/Insufficient/);
+    });
+
+    it("lists allocations for operators, isolates client choices and stops revoked queued sends", async () => {
+      const { default: router, processQueue } =
+        await import("../routes/studio");
+      const a = await createFixture(),
+        b = await createFixture();
+      const [client] = await db
+        .select()
+        .from(tables.usersTable)
+        .where(eq(tables.usersTable.id, a.owner));
+      const as = (actor: typeof client) => {
+        const app = express();
+        app.use(express.json());
+        app.use((req, _res, next) => {
+          Object.assign(req, { user: actor });
+          next();
+        });
+        app.use(router);
+        return request(app);
+      };
+      const admin = as({ ...client, role: "admin" });
+      const alice = as(client);
+      const approved = {
+        name: "ALPHA",
+        status: "Approved",
+        countries: "PH",
+        gateway: "",
+        expiry: "",
+        notes: "internal",
+        reference: "internal",
+      };
+      const senders = [
+        approved,
+        { ...approved, name: "BRAVO" },
+        { ...approved, name: "OLD", expiry: "2000-01-01" },
+        { ...approved, name: "WAIT", status: "Pending" },
+      ];
+      const save = (owner: number, revision: number, rows: unknown[]) =>
+        admin
+          .post("/studio")
+          .send({
+            client: owner,
+            action: "Save",
+            revision,
+            data: { senders: rows },
+          });
+      await save(a.owner, 0, senders).expect(200);
+      await save(b.owner, 0, [{ ...approved, name: "OTHER" }]).expect(200);
+      await alice.get("/sender-review").expect(403);
+      await alice.get("/studio?client=" + b.owner).expect(403);
+      const { body: all } = await admin.get("/sender-review").expect(200);
+      expect(all).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: a.owner,
+            name: "ALPHA",
+            status: "Approved",
+          }),
+          expect.objectContaining({
+            id: a.owner,
+            name: "OLD",
+            status: "Expired",
+          }),
+          expect.objectContaining({
+            id: a.owner,
+            name: "WAIT",
+            status: "Pending",
+          }),
+          expect.objectContaining({ id: b.owner, name: "OTHER" }),
+        ]),
+      );
+      const { body: view } = await alice.get("/studio").expect(200);
+      expect(view.assignedSenders.map((s: { name: string }) => s.name)).toEqual(
+        ["ALPHA", "BRAVO"],
+      );
+      expect(view.assignedSenders[0]).toMatchObject({
+        notes: "",
+        reference: "",
+      });
+      await alice
+        .post("/studio")
+        .send({ action: "Save", revision: 1, data: { senders } })
+        .expect(403);
+      const queue = (sender: string, revision: number) =>
+        alice.post("/studio").send({
+          action: "Queue",
+          revision,
+          data: {
+            id: randomUUID(),
+            name: "Test",
+            body: "Hello",
+            product: a.product,
+            numbers: "9171234567",
+            lists: [],
+            sender,
+            consent: true,
+            gateway: "test",
+          },
+        });
+      await queue("OTHER", 1).expect(400);
+      await queue("BRAVO", 1).expect(200);
+      await processQueue();
+      const observed = () =>
+        db
+          .select({
+            result: tables.messageRecordsTable.sendResult,
+            sender: tables.details.sender,
+          })
+          .from(tables.messageRecordsTable)
+          .innerJoin(
+            tables.details,
+            eq(tables.details.record, tables.messageRecordsTable.id),
+          )
+          .where(eq(tables.messageRecordsTable.productId, a.product))
+          .orderBy(tables.messageRecordsTable.id);
+      expect(await observed()).toEqual([
+        { result: "simulated", sender: "BRAVO" },
+      ]);
+      await queue("ALPHA", 2).expect(200);
+      await save(a.owner, 3, [
+        { ...approved, status: "Revoked" },
+        senders[1],
+      ]).expect(200);
+      await processQueue();
+      expect((await observed())[1]).toEqual({
+        result: "failed",
+        sender: "ALPHA",
+      });
+      expect((await snapshot(a)).ledger).toHaveLength(0);
+      await as({
+        ...client,
+        permissions: JSON.stringify({ useSenderId: false }),
+      })
+        .get("/studio")
+        .expect(200)
+        .expect((res) => {
+          expect(res.body.assignedSenders).toEqual([]);
+        });
     });
 
     it("admits only one concurrent reservation when funds cover exactly one", async () => {

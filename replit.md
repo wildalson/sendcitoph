@@ -90,7 +90,7 @@ Use the one-time administrator setup in [the deployment runbook](deploy/README.m
 - Channels nav removed from both client Layout and admin AdminLayout
 - ProfileModal Connection tab removed (4 tabs only: Profile/Email/Mobile/Security)
 - Workspace creation auto-generates SPID (no user input required)
-- Sender ID is optional in Create Task (blank = use default)
+- Choose an approved Sender ID for every send. Administrators manage allocations under Sender IDs.
 - Excel/CSV upload in Create Task reads first column for phone numbers (xlsx library)
 - Currency fixed to ₱ throughout Statistics page
 - Admin Clients: connection status badge (Connected / Pending Setup) based on whether smppHost/httpApiKey is set

@@ -4,6 +4,8 @@ import {
   managedCampaign,
   plan,
   stateSchema,
+  senderChoices,
+  senderStatus,
   type Campaign,
   type Gateway,
 } from "@workspace/api-zod/studio";
@@ -27,7 +29,7 @@ const input: Campaign = {
   name: "Test",
   body: "Sample",
   numbers: "+639171234567, 9281234567, 9171234567",
-  sender: "",
+  sender: "DEMO",
   lists: [],
   gateway: "test",
   consent: true,
@@ -44,7 +46,16 @@ const sandbox: Gateway = {
   sender: "",
   priority: 1,
 };
-const state = stateSchema.parse({});
+const approved = {
+  name: "DEMO",
+  status: "Approved",
+  countries: "PH",
+  gateway: "",
+  expiry: "",
+  notes: "",
+  reference: "",
+} as const;
+const state = stateSchema.parse({ senders: [approved] });
 
 describe("Client compose", () => {
   it("uses Philippine dates for both scheduling and rescheduling across midnight", () => {
@@ -143,7 +154,7 @@ describe("Client compose", () => {
     };
     expect(plan(message, audience, [sandbox]).error).toMatch(/160/);
   });
-  it("uses the approved route sender even if the client supplies a different ID", () => {
+  it("rejects a forged ID instead of substituting a route sender", () => {
     const gateway = { ...sandbox, id: "live", sender: "ACME" };
     const current = managedCampaign(
       { ...input, sender: "OVERRIDE", numbers: "9171234567" },
@@ -176,33 +187,109 @@ describe("Client compose", () => {
         },
       ],
     });
+    expect(current).toMatchObject({
+      sender: "OVERRIDE",
+      gateway: "priority",
+      consent: false,
+    });
+    expect(plan(current, audience, [gateway]).error).toMatch(
+      /approved Sender ID/,
+    );
+    const valid = managedCampaign(
+      { ...input, sender: "ACME", numbers: "9171234567" },
+      [gateway],
+      false,
+    );
+    expect(plan(valid, audience, [gateway]).messages[0].routes[0].sender).toBe(
+      "ACME",
+    );
     expect(
-      plan(current, audience, [gateway]).messages[0].routes[0].sender,
-    ).toBe("ACME");
-    expect(plan(current, state, [gateway]).messages).toEqual([]);
+      plan(valid, audience, [{ ...gateway, sender: "OTHER" }]).error,
+    ).toMatch(/gateway/);
+    expect(plan(valid, audience, [{ ...gateway, id: "other" }]).error).toMatch(
+      /gateway/,
+    );
+    expect(plan(valid, state, [gateway]).messages).toEqual([]);
   });
-  it("shows the applicable admin sender for a simulation and excludes expired IDs", () => {
-    const approved = {
-      name: "DEMO",
-      status: "Approved",
-      countries: "PH",
-      gateway: "",
-      notes: "",
-      reference: "",
-      expiry: "",
-    };
+  it("keeps the chosen allocation for every recipient, including a saved draft", () => {
+    const sample = stateSchema.parse({
+      senders: [approved, { ...approved, name: "SECOND" }],
+      drafts: [{ ...input, sender: "SECOND" }],
+    });
+    expect(senderChoices(sample.senders, [sandbox], true, new Date())).toEqual([
+      "DEMO",
+      "SECOND",
+    ]);
+    const c = managedCampaign(sample.drafts[0], [sandbox], true);
+    const result = plan(c, sample, [sandbox]);
+    expect(result.error).toBe("");
+    expect(result.messages.map((m) => m.routes[0].sender)).toEqual([
+      "SECOND",
+      "SECOND",
+    ]);
+    expect(plan(c, state, [sandbox]).error).toMatch(/approved Sender ID/);
+  });
+  it.each(["Pending", "Rejected", "Suspended", "Revoked"])(
+    "rejects %s IDs even in simulations",
+    (status) => {
+      const sample = stateSchema.parse({ senders: [{ ...approved, status }] });
+      expect(
+        senderChoices(sample.senders, [sandbox], true, new Date()),
+      ).toEqual([]);
+      expect(plan(input, sample, [sandbox]).error).toMatch(
+        /approved Sender ID/,
+      );
+    },
+  );
+  it("does not fall back to an anonymous or unallocated sandbox identity", () => {
+    for (const sender of ["", "demo", "AnotherID"]) {
+      expect(plan({ ...input, sender }, state, [sandbox]).error).toMatch(
+        /approved Sender ID/,
+      );
+    }
+  });
+  it("expires at midnight in Manila regardless of the client's reporting zone", () => {
+    const sample = stateSchema.parse({
+      timezone: "America/Los_Angeles",
+      senders: [{ ...approved, expiry: "2032-01-01" }],
+    });
+    const before = new Date("2032-01-01T15:59:59Z"),
+      after = new Date("2032-01-01T16:00:00Z");
+    expect(plan(input, sample, [sandbox], before).error).toBe("");
+    expect(plan(input, sample, [sandbox], after).error).toMatch(
+      /approved Sender ID/,
+    );
+    expect(senderChoices(sample.senders, [sandbox], true, after)).toEqual([]);
+    expect(senderStatus(sample.senders[0], "2032-01-02")).toBe("Expired");
+  });
+  it("only offers IDs covering the full audience and matching the client's active route", () => {
+    const live = { ...sandbox, id: "live", countries: "PH" };
+    const other = { ...live, id: "second", enabled: false };
     const sample = stateSchema.parse({
       senders: [
         approved,
-        { ...approved, name: "EXPIRED", expiry: "2000-01-01" },
+        { ...approved, name: "SECOND", gateway: other.id },
+        { ...approved, name: "GLOBAL", countries: "ALL" },
       ],
     });
-    const result = plan(input, sample, [sandbox]);
-    expect(result.messages[0].routes[0].sender).toBe("DEMO");
     expect(
-      plan({ ...input, numbers: "+12025550100" }, sample, [sandbox]).messages[0]
-        .routes[0].sender,
-    ).toBe("");
+      senderChoices(sample.senders, [live, other], false, new Date()),
+    ).toEqual(["DEMO", "GLOBAL"]);
+    expect(
+      senderChoices(
+        sample.senders,
+        [{ ...live, sender: "DEMO" }],
+        false,
+        new Date(),
+      ),
+    ).toEqual(["DEMO"]);
+    expect(
+      senderChoices(sample.senders, [sandbox], true, new Date(), ["PH", "US"]),
+    ).toEqual(["GLOBAL"]);
+    expect(
+      plan({ ...input, numbers: "9171234567,+12025550100" }, sample, [sandbox])
+        .error,
+    ).toMatch(/coverage/);
   });
   it("displays PHP to two places without altering stored amounts", () => {
     expect(formatPhp("500.000000")).toBe("₱500.00");

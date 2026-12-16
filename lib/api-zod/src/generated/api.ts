@@ -258,7 +258,9 @@ export const listTasksQueryPageDefault = 1;
 export const listTasksQueryPageSizeDefault = 20;
 
 export const ListTasksQueryParams = zod.object({
-  status: zod.enum(["pending", "sending", "completed", "failed", "cancelled"]).optional(),
+  status: zod
+    .enum(["pending", "sending", "completed", "failed", "cancelled"])
+    .optional(),
   productId: zod.coerce.number().optional(),
   page: zod.coerce.number().default(listTasksQueryPageDefault),
   pageSize: zod.coerce.number().default(listTasksQueryPageSizeDefault),
@@ -273,7 +275,13 @@ export const ListTasksResponse = zod.object({
       productName: zod.string(),
       messageContent: zod.string(),
       senderId: zod.string(),
-      status: zod.enum(["pending", "sending", "completed", "failed", "cancelled"]),
+      status: zod.enum([
+        "pending",
+        "sending",
+        "completed",
+        "failed",
+        "cancelled",
+      ]),
       totalRecipients: zod.number(),
       sentCount: zod.number(),
       deliveredCount: zod.number(),
@@ -295,7 +303,7 @@ export const CreateTaskBody = zod.object({
   name: zod.string(),
   productId: zod.number(),
   messageContent: zod.string(),
-  senderId: zod.string().optional(),
+  senderId: zod.string(),
   recipients: zod.array(zod.string()),
   scheduledAt: zod.coerce.date().nullish(),
 });
@@ -315,7 +323,13 @@ export const GetTaskResponse = zod
     productName: zod.string(),
     messageContent: zod.string(),
     senderId: zod.string(),
-    status: zod.enum(["pending", "sending", "completed", "failed", "cancelled"]),
+    status: zod.enum([
+      "pending",
+      "sending",
+      "completed",
+      "failed",
+      "cancelled",
+    ]),
     totalRecipients: zod.number(),
     sentCount: zod.number(),
     deliveredCount: zod.number(),
@@ -346,7 +360,9 @@ export const listRecordsQueryPageSizeDefault = 20;
 
 export const ListRecordsQueryParams = zod.object({
   taskId: zod.coerce.number().optional(),
-  sendResult: zod.enum(["submitted", "delivered", "failed", "unknown", "simulated"]).optional(),
+  sendResult: zod
+    .enum(["submitted", "delivered", "failed", "unknown", "simulated"])
+    .optional(),
   productId: zod.coerce.number().optional(),
   startTime: zod.date().optional(),
   endTime: zod.date().optional(),
@@ -366,7 +382,13 @@ export const ListRecordsResponse = zod.object({
       senderId: zod.string().optional(),
       messageContent: zod.string().optional(),
       recipient: zod.string(),
-      sendResult: zod.enum(["submitted", "delivered", "failed", "unknown", "simulated"]),
+      sendResult: zod.enum([
+        "submitted",
+        "delivered",
+        "failed",
+        "unknown",
+        "simulated",
+      ]),
       failReason: zod.string().nullish(),
       deliveredAt: zod.coerce.date().nullish(),
       deliveryLatency: zod.number().nullish(),

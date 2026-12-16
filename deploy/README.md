@@ -94,9 +94,13 @@ Keep the prior release artifact and environment file. Stop the worker, switch th
 
 When the worker gets a termination signal, it closes ingress, stops scheduling jobs and waits up to 55 seconds for active work. systemd gives it 65 seconds. If this time is exceeded, inspect interrupted dispatches against the supplier's records.
 
+## Sender ID upgrade
+
+Before upgrading, review queued jobs and workflows without Sender IDs. Finish or cancel those jobs under the old version and recreate workflows with approved IDs. Update API integrations to include HTTP `from` or SMPP `source_addr`. There is no database migration for Sender IDs. The new status values Suspended and Revoked require the new API. Before reverting to an older API, convert those entries to Rejected to maintain the block.
+
 ## Managed reseller configuration
 
-In Admin → Clients, open a client and set the SMS rate per segment in Account Details. Choose Configure provider routes and enter comma-separated hosts, primary first. For SMPP supply one port, system ID, password and optional system type. For HTTPS or HTTP supply an API key, secret and optional App ID. See the [operator guide](../artifacts/api-server/STUDIO.md#operator-and-client-accounts) for transport safety and failover details. New routes use the aggregator's default sender. The server orders routes automatically. Historical records remain available. Use Admin → Client API Provisioning to manage optional client-facing HTTP or TLS SMPP credentials separately. Client API permissions provide read-only connection metadata in the portal.
+In Admin → Clients, open a client and set the SMS rate per segment in Account Details. Choose Configure provider routes and enter comma-separated hosts, primary first. For SMPP supply one port, system ID, password and optional system type. For HTTPS or HTTP supply an API key, secret and optional App ID. See the [operator guide](../artifacts/api-server/STUDIO.md#operator-and-client-accounts) for transport safety and failover details. Assign carrier-approved IDs under Admin → Sender IDs. The client must choose a valid allocation for every send. The server orders routes automatically. Historical records remain available. Use Admin → Client API Provisioning to manage optional client-facing HTTP or TLS SMPP credentials separately. Client API permissions provide read-only connection metadata in the portal.
 
 Billing uses PHP. A USD records display requires `ORBIT_USD_PHP_RATE`. Voice applications remain inactive and MMS is unsupported.
 

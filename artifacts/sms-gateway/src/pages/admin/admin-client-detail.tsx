@@ -300,7 +300,7 @@ export default function AdminClientDetail() {
         </div>
         <p className="text-xs text-muted-foreground">
           Choose HTTP API or SMPP. For HTTP API, paste the provider’s URL.
-          Separate backup hosts with commas. The aggregator sets the default sender.
+          Separate backup hosts with commas. Allocate approved Sender IDs before sending.
           Set the client rate in Account Details.
         </p>
         <Link

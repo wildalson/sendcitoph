@@ -122,7 +122,13 @@ export const stateSchema = z.object({
         name: name.regex(
           /^(?=[a-zA-Z0-9 ]*[a-zA-Z])[a-zA-Z0-9 ]{3,11}$|^\+?\d{3,15}$/,
         ),
-        status: z.enum(["Approved", "Pending", "Rejected"]),
+        status: z.enum([
+          "Approved",
+          "Pending",
+          "Rejected",
+          "Suspended",
+          "Revoked",
+        ]),
         gateway: s,
         countries,
         expiry: z.union([z.literal(""), z.iso.date()]),
@@ -174,7 +180,64 @@ export const stateSchema = z.object({
 export type State = z.infer<typeof stateSchema>;
 export type Campaign = z.infer<typeof campaign>;
 export type Contact = z.infer<typeof contact>;
-// A client always uses the operator's route priorities and gateway sender.
+type Allocation = State["senders"][number];
+
+// Expiry is inclusive in Manila. A client can change the reporting time zone,
+// so it must never determine when an operator's approval expires.
+export function senderDate(at = new Date()) {
+  return at.toLocaleDateString("sv-SE", { timeZone: "Asia/Manila" });
+}
+
+export function senderStatus(s: Allocation, today: string) {
+  return s.status === "Approved" && s.expiry && s.expiry < today
+    ? "Expired"
+    : s.status;
+}
+
+function covers(codes: string, country: string) {
+  return codes === "ALL" || codes.split(/,\s*/).includes(country);
+}
+
+export function matchesSender(s: Allocation, g: Gateway, country?: string) {
+  if (
+    !g.enabled ||
+    (g.id !== "test" &&
+      ((s.gateway && s.gateway !== g.id) || (g.sender && g.sender !== s.name)))
+  )
+    return false;
+  // Before entering recipients, show any ID with overlapping coverage.
+  if (country === undefined)
+    return (
+      s.countries === "ALL" ||
+      s.countries.split(/,\s*/).some((code) => covers(g.countries, code))
+    );
+  return covers(s.countries, country) && covers(g.countries, country);
+}
+
+// A simulation has no upstream connection but still needs an allocation.
+export function senderChoices(
+  senders: Allocation[],
+  gateways: Gateway[],
+  sandbox: boolean,
+  at: Date,
+  countries: string[] = [],
+) {
+  const today = senderDate(at);
+  const destinations = countries.length ? [...new Set(countries)] : [undefined];
+  const routes = gateways.filter((g) => (g.id === "test") === sandbox);
+  return senders
+    .filter(
+      (s) =>
+        senderStatus(s, today) === "Approved" &&
+        destinations.every((code) =>
+          routes.some((g) => matchesSender(s, g, code)),
+        ),
+    )
+    .map((s) => s.name)
+    .sort();
+}
+
+// Clients select an identity. Route priority and consent remain server controlled.
 export function managedCampaign(
   campaign: Campaign,
   gateways: Gateway[],
@@ -186,7 +249,7 @@ export function managedCampaign(
   return {
     ...campaign,
     gateway: sandbox ? "test" : "priority",
-    sender: "",
+    sender: campaign.sender.trim(),
     consent: sandbox,
   };
 }
@@ -210,7 +273,10 @@ export function plan(
     if (n) selected.add(n.number);
     else invalid++;
   }
-  const today = at.toLocaleDateString("sv-SE", { timeZone: state.timezone });
+  const today = senderDate(at);
+  const assigned = state.senders.filter(
+    (s) => s.name === c.sender && senderStatus(s, today) === "Approved",
+  );
   const messages = [];
   for (const recipient of selected) {
     const record = contacts.get(recipient);
@@ -218,20 +284,7 @@ export function plan(
       excluded++;
       continue;
     }
-    const country = phone(recipient)?.country;
-    const supports = (codes: string) =>
-      codes === "ALL" || codes.split(/,\s*/).includes(country ?? "");
-    // A simulation has no provider route. Only show a sender when the
-    // administrator has approved exactly one applicable identity.
-    const simulated =
-      c.gateway === "test" && !c.sender
-        ? state.senders.filter(
-            (s) =>
-              s.status === "Approved" &&
-              (!s.expiry || s.expiry >= today) &&
-              supports(s.countries),
-          )
-        : [];
+    const country = phone(recipient)?.country ?? "";
     const content = c.body.replace(
       /\{\{(\w+)\}\}/g,
       (tag, key) =>
@@ -244,53 +297,46 @@ export function plan(
         (g) =>
           g.enabled &&
           (g.protocol !== "SMPP" || info.segments === 1) &&
-          supports(g.countries) &&
+          assigned.some((s) => matchesSender(s, g, country)) &&
           (c.gateway === g.id ||
             (["priority", "cheapest"].includes(c.gateway) && g.id !== "test")),
       )
       .map((g) => ({
         g,
-        sender:
-          c.sender ||
-          g.sender ||
-          (simulated.length === 1 ? simulated[0].name : ""),
+        sender: c.sender,
         price:
           state.rates.find((r) => r.country === country && r.gateway === g.id)
             ?.rate ?? g.rate,
       }))
-      .filter(
-        ({ g, sender }) =>
-          g.id === "test" ||
-          !sender ||
-          state.senders.some(
-            (r) =>
-              r.name === sender &&
-              r.status === "Approved" &&
-              (!r.gateway || r.gateway === g.id) &&
-              supports(r.countries) &&
-              (!r.expiry || r.expiry >= today),
-          ),
-      )
       .sort(
         (a, b) =>
           (c.gateway === "cheapest" ? a.price - b.price : 0) ||
           a.g.priority - b.g.priority,
       );
-    messages.push({ recipient, content, info, routes, known: !!record });
+    messages.push({
+      recipient,
+      country,
+      content,
+      info,
+      routes,
+      known: !!record,
+    });
   }
   const tooLong =
     characterCount(c.body) > SMS_CHARACTER_LIMIT ||
     messages.some((m) => characterCount(m.content) > SMS_CHARACTER_LIMIT);
   const error = tooLong
     ? "SMS content must be 160 characters or fewer after personalization."
-    : invalid
-      ? "Check invalid phone numbers"
-      : !messages.length
-        ? "No eligible recipients"
-        : messages.some((m) => !m.content.trim() || m.content.includes("{{"))
-          ? "Complete the message and missing contact fields"
-          : messages.some((m) => !m.routes.length)
-            ? "Check gateway coverage, sender approval and message length"
-            : "";
+    : !assigned.length
+      ? "Choose an approved Sender ID valid on the send date."
+      : invalid
+        ? "Check invalid phone numbers"
+        : !messages.length
+          ? "No eligible recipients"
+          : messages.some((m) => !m.content.trim() || m.content.includes("{{"))
+            ? "Complete the message and missing contact fields"
+            : messages.some((m) => !m.routes.length)
+              ? "Check gateway coverage, sender approval and message length"
+              : "";
   return { messages, excluded, invalid, error };
 }

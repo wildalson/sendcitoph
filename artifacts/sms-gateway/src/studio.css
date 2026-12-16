@@ -501,6 +501,9 @@ summary {
   :is(
     [data-status="failed"],
     [data-status="blocked"],
+    [data-status="suspended"],
+    [data-status="expired"],
+    [data-status="revoked"],
     [data-status="rejected"]
   ) {
   background: #fee2e2;

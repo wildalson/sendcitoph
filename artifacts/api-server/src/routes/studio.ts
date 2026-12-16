@@ -26,6 +26,9 @@ import {
   managedCampaign,
   phone,
   plan,
+  senderDate,
+  senderStatus,
+  matchesSender,
   stateSchema,
   type Campaign,
   type State,
@@ -182,6 +185,7 @@ router.get("/studio", async (req, res) => {
   res.json(
     await db.transaction(async (tx) => {
       const w = await workspace(tx, user);
+      const today = senderDate();
       const history = await tx
         .select({ task: tasksTable, job: jobs })
         .from(tasksTable)
@@ -233,15 +237,16 @@ router.get("/studio", async (req, res) => {
               senders: [],
               backupTime: "",
             },
-        assignedSenders: admin
-          ? []
-          : w.state.senders
-              .filter((sender) => sender.status === "Approved")
-              .map(({ notes, reference, ...sender }) => ({
-                ...sender,
-                notes: "",
-                reference: "",
-              })),
+        assignedSenders:
+          admin || !permitted(user, "useSenderId")
+            ? []
+            : w.state.senders
+                .filter((sender) => senderStatus(sender, today) === "Approved")
+                .map(({ notes, reference, ...sender }) => ({
+                  ...sender,
+                  notes: "",
+                  reference: "",
+                })),
         products: w.products.map(({ id, name }) => ({ id, name })),
         gateways: admin
           ? w.gateways
@@ -303,6 +308,7 @@ async function enqueue(
     w.products.some((p) => p.id === c.product),
     "Choose a workspace",
   );
+  check(permitted(user, "useSenderId"), "Sender ID access disabled");
   if (!integration)
     c =
       user.role === "client" || sandboxOnly
@@ -329,20 +335,13 @@ async function enqueue(
       "Insufficient available credit or missing retail rate",
     );
   }
-  const firstSender = result.messages[0]?.routes[0]?.sender;
-  const taskSender =
-    simulated &&
-    firstSender &&
-    result.messages.every((m) => m.routes[0]?.sender === firstSender)
-      ? firstSender
-      : c.sender;
   const [task] = await tx
     .insert(tasksTable)
     .values({
       productId: c.product,
       name: c.name,
       messageContent: c.body,
-      senderId: taskSender,
+      senderId: c.sender,
       totalRecipients: result.messages.length,
       scheduledAt: due,
     })
@@ -461,12 +460,8 @@ export async function queueA2p(
       );
     if (Number(pending.count) >= 100)
       throw new A2pError(429, "Queue limit reached");
-    // New routes have no fixed sender. plan() still requires an approved,
-    // unexpired ID for this gateway and destination at admission and dispatch.
-    if (sender)
-      w.gateways = w.gateways.filter(
-        (g) => g.id === "test" || !g.sender || g.sender === sender,
-      );
+    if (!permitted(user, "useSenderId"))
+      throw new A2pError(403, "Sender ID access disabled");
     if (!sandboxOnly && !w.gateways.some((g) => g.enabled && g.id !== "test"))
       throw new A2pError(422, "No live route configured");
     const id = randomUUID();
@@ -611,6 +606,32 @@ router.post("/studio", async (req, res) => {
               invoices: w.state.invoices,
               backupTime: w.state.backupTime,
             };
+          }
+          if (
+            admin &&
+            JSON.stringify(state.senders) !== JSON.stringify(w.state.senders)
+          ) {
+            const seen = new Set<string>();
+            for (const allocation of state.senders) {
+              check(
+                !seen.has(allocation.name),
+                "Sender ID already allocated to this client.",
+              );
+              seen.add(allocation.name);
+              check(
+                !allocation.gateway ||
+                  w.gateways.some(
+                    (g) => g.id !== "test" && g.id === allocation.gateway,
+                  ) ||
+                  w.state.senders.some(
+                    (s) =>
+                      s.name === allocation.name &&
+                      s.gateway === allocation.gateway &&
+                      allocation.status !== "Approved",
+                  ),
+                "Choose a route belonging to this client.",
+              );
+            }
           }
           const old = new Map(w.state.contacts.map((c) => [c.phone, c]));
           const newContacts = state.contacts.filter(
@@ -779,6 +800,34 @@ router.post("/studio", async (req, res) => {
             .returning();
           check(changed, "Queue status changed");
           if (cancel) await releaseUnallocated(tx, changed.id);
+          else {
+            const { c, targets } = changed.data as {
+              c: Campaign;
+              targets: { number: string }[];
+            };
+            const today = senderDate(due!);
+            const allocation = w.state.senders.find(
+              (s) =>
+                s.name === c.sender && senderStatus(s, today) === "Approved",
+            );
+            check(
+              permitted(user, "useSenderId") &&
+                allocation &&
+                targets.every((target) =>
+                  w.gateways.some(
+                    (g) =>
+                      (g.id === "test") ===
+                        (sandboxOnly || c.gateway === "test") &&
+                      matchesSender(
+                        allocation,
+                        g,
+                        phone(target.number)?.country ?? "",
+                      ),
+                  ),
+                ),
+              "Sender ID unavailable on that date. Choose another date or create a new campaign.",
+            );
+          }
           await tx
             .update(tasksTable)
             .set(cancel ? { status: "cancelled" } : { scheduledAt: due })
@@ -1052,7 +1101,6 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         ? {
             ...c,
             gateway: simulate ? "test" : "priority",
-            sender: "",
             consent: simulate,
           }
         : sandboxOnly
@@ -1066,11 +1114,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         consent: current.consent && !target.known,
       },
       w.state,
-      integration && c.sender
-        ? w.gateways.filter(
-            (g) => g.id === "test" || !g.sender || g.sender === c.sender,
-          )
-        : w.gateways,
+      w.gateways,
     );
     const m = result.messages[0];
     const attemptId = randomUUID();
@@ -1113,6 +1157,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
               integrationAccount?.enabled &&
               permitted(user, "accessApiCredentials"))) &&
           permitted(user, "sendSms") &&
+          permitted(user, "useSenderId") &&
           (targets.length === 1 || permitted(user, "sendBulkSms")) &&
           w.products.some((p) => p.id === c.product),
         "Account or workspace unavailable",
@@ -1141,6 +1186,29 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       } else {
         const sent = await submit(m, w, attemptId, async (route) => {
           await db.transaction(async (tx) => {
+            // Recheck the allocation before each attempt, including failover.
+            // Lock in the same order as operator edits (workspace then route).
+            const [latest] = await tx
+              .select({
+                senders: sql<unknown>`${studio.data}->'senders'`,
+              })
+              .from(studio)
+              .where(eq(studio.owner, job.owner))
+              .for("share");
+            const today = senderDate();
+            const country = m.country;
+            check(
+              latest &&
+                stateSchema.shape.senders
+                  .parse(latest.senders ?? [])
+                  .some(
+                    (s) =>
+                      s.name === route.sender &&
+                      senderStatus(s, today) === "Approved" &&
+                      matchesSender(s, route.g, country),
+                  ),
+              "Sender ID no longer assigned",
+            );
             const [active] = await tx
               .select()
               .from(connections)
@@ -1516,21 +1584,39 @@ router.get("/sender-review", async (req, res) => {
     res.sendStatus(403);
     return;
   }
+  // Project only allocations, never address books, drafts or route secrets.
   const rows = await db
     .select({
       id: usersTable.id,
       username: usersTable.username,
-      data: studio.data,
+      company: usersTable.companyName,
+      senders: sql<unknown>`${studio.data}->'senders'`,
     })
     .from(studio)
     .innerJoin(usersTable, eq(usersTable.id, studio.owner))
-    .where(eq(usersTable.role, "client"));
+    .where(eq(usersTable.role, "client"))
+    .orderBy(usersTable.username);
+  const routes = await db
+    .select({
+      owner: connections.owner,
+      id: connections.id,
+      name: sql<string>`${connections.data}->>'name'`,
+    })
+    .from(connections);
+  const names = new Map(routes.map((r) => [r.owner + "/" + r.id, r.name]));
+  const today = senderDate();
   res.json(
-    rows.flatMap(({ id, username, data }) =>
-      stateSchema
-        .parse(data)
-        .senders.filter((s) => s.status === "Pending")
-        .map(({ name, countries }) => ({ id, username, name, countries })),
+    rows.flatMap(({ senders, ...client }) =>
+      stateSchema.shape.senders.parse(senders ?? []).map((s) => ({
+        ...client,
+        name: s.name,
+        countries: s.countries,
+        status: senderStatus(s, today),
+        expiry: s.expiry,
+        gateway: s.gateway
+          ? (names.get(client.id + "/" + s.gateway) ?? "Unavailable")
+          : "",
+      })),
     ),
   );
 });

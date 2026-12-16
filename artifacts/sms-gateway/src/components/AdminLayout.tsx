@@ -32,7 +32,7 @@ const NAV_ITEMS = [
   { label: "Reconciliation", href: "/admin/reconciliation", icon: ListChecks },
   { label: "Channels", href: "/admin/channels", icon: Radio },
   { label: "Provider routes", href: "/admin/studio/gateways", icon: Radio },
-  { label: "Sender reviews", href: "/admin/studio/senders", icon: BadgeCheck },
+  { label: "Sender IDs", href: "/admin/studio/senders", icon: BadgeCheck },
   { label: "Provider billing", href: "/admin/studio/usage", icon: Wallet },
   { label: "Backups", href: "/admin/studio/backups", icon: Archive },
   { label: "Platform settings", href: "/admin/settings", icon: Settings },

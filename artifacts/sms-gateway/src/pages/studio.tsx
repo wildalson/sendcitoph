@@ -45,6 +45,9 @@ import {
   phone,
   plan,
   managedCampaign,
+  senderChoices,
+  senderDate,
+  senderStatus,
   type Campaign,
   type Gateway,
   type State,
@@ -443,7 +446,7 @@ export default function Studio() {
       !!user &&
       (adminView ? user.role === "admin" : visibleToClient(page, user)),
     staleTime: 0,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: page === "compose",
     refetchInterval: page === "campaigns" ? 15000 : false,
   });
   if (!adminView && !section) return <Redirect to="/" />;
@@ -539,7 +542,14 @@ export default function Studio() {
           <h1>{section ? t(section[1]) : t("Overview|概览")}</h1>
         </div>
         <div className="row">
-          <button title={t("Refresh|刷新")} onClick={() => query.refetch()}>
+          <button
+            title={t("Refresh|刷新")}
+            onClick={() => {
+              void query.refetch();
+              if (page === "senders")
+                void cache.invalidateQueries({ queryKey: ["sender-review"] });
+            }}
+          >
             <RefreshCw
               className={query.isFetching ? "animate-spin" : ""}
               size={16}
@@ -743,28 +753,35 @@ function Compose(p: Props) {
   );
   const { messages } = result;
   const first = messages[0];
-  const today = sendAt.toLocaleDateString("sv-SE", {
-    timeZone: state.timezone,
-  });
-  const approved = p.assignedSenders.filter(
-    (s) => s.status === "Approved" && (!s.expiry || s.expiry >= today),
+  const assigned = senderChoices(
+    p.assignedSenders,
+    p.gateways,
+    current.gateway === "test",
+    sendAt,
+    messages.map((m) => m.country),
   );
-  const assigned = unique(approved.map((s) => s.name));
-  const actualSenders = unique(
-    messages.map((m) => m.routes[0]?.sender).filter(Boolean),
-  );
-  const senderLabel =
-    (actualSenders.length ? actualSenders : assigned).join(", ") ||
-    t("Set by aggregator|由聚合商设置");
-  const previewSender =
-    !first && current.gateway === "test" && assigned.length === 1
-      ? assigned[0]
-      : first?.routes[0]?.sender ||
-        t(
-          current.gateway === "test"
-            ? "Simulation|模拟"
-            : "Aggregator default|聚合商默认",
-        );
+  const selected = assigned.includes(current.sender) ? current.sender : "";
+  const previewSender = selected || t("Choose a Sender ID|请选择发送方");
+  const senderHint =
+    !account || !can(account, "useSenderId")
+      ? t(
+          "Sender ID access is disabled. Contact your administrator.|发送方权限已关闭，请联系管理员。",
+        )
+      : !p.assignedSenders.length
+        ? t(
+            "No approved Sender IDs. Ask your administrator to allocate one.|暂无已批准的发送方，请联系管理员分配。",
+          )
+        : !assigned.length
+          ? t(
+              "No Sender ID covers all recipients on this date. Check the destinations or send time.|没有适用于全部收件人和此日期的发送方，请检查目的地或发送时间。",
+            )
+          : current.sender && !selected
+            ? t(
+                "Your previous Sender ID is unavailable. Choose another.|原发送方不可用，请重新选择。",
+              )
+            : t(
+                "Only Sender IDs approved for this account are listed.|仅显示此账户获批的发送方。",
+              );
   const carrierCounts = new Map<string, number>();
   for (const { recipient } of messages) {
     const carrier =
@@ -781,7 +798,7 @@ function Compose(p: Props) {
   );
   async function queue() {
     const due = later ? futureSendTime(schedule.value) : null;
-    if (later && !due) return;
+    if (!selected || result.error || (later && !due)) return;
     const question = due
       ? t(
           current.gateway === "test"
@@ -798,6 +815,10 @@ function Compose(p: Props) {
     if (
       !confirm(
         question +
+          "\n" +
+          t("Sender ID|发送方 ID") +
+          " · " +
+          selected +
           "\n" +
           t("Recipients|收件人数") +
           " · " +
@@ -861,20 +882,32 @@ function Compose(p: Props) {
               {t("Set up a workspace →|设置工作区 →")}
             </Link>
           )}
-          <div className="line rounded-lg border border-violet-100 bg-violet-50/60 px-3.5 py-3">
-            <div>
-              <small>{t("Sender ID|发送方 ID")}</small>
-              <div className="font-semibold" data-testid="assigned-senders">
-                {senderLabel}
-              </div>
-            </div>
-            <small className="flex items-center gap-1.5">
-              <ShieldCheck size={15} />{" "}
-              {t(
-                assigned.length
-                  ? "Approved by your administrator|由管理员批准"
-                  : "Assigned at delivery|发送时分配",
-              )}
+          <div className="stack rounded-lg border border-violet-100 bg-violet-50/60 px-3.5 py-3">
+            <label>
+              {t("Sender ID|发送方 ID")}
+              <select
+                required
+                name="sender"
+                data-testid="assigned-senders"
+                aria-describedby="sender-hint"
+                value={selected}
+                disabled={!assigned.length}
+                onChange={(e) => update({ sender: e.target.value })}
+              >
+                <option value="">{t("Select a Sender ID|请选择发送方")}</option>
+                {assigned.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <small
+              id="sender-hint"
+              className="flex items-center gap-1.5"
+              aria-live="polite"
+            >
+              <ShieldCheck className="shrink-0" size={15} /> {senderHint}
             </small>
           </div>
           <fieldset className="sendTiming">
@@ -1079,10 +1112,11 @@ function Compose(p: Props) {
               )}
             </div>
           )}
-          {result.error && <small>{result.error}</small>}
+          {selected && result.error && <small>{result.error}</small>}
           <button
             className="solid"
             disabled={
+              !selected ||
               !!result.error ||
               (!bulkAllowed && messages.length > 1) ||
               !c.product ||
@@ -1168,6 +1202,18 @@ function Campaigns(p: Props) {
     "Cancelled|已取消",
   ];
   function workflow() {
+    const senders = senderChoices(
+      p.assignedSenders,
+      p.gateways,
+      p.sandboxOnly || !p.gateways.some((g) => g.enabled && g.id !== "test"),
+      new Date(),
+    );
+    if (!senders.length)
+      return p.notice(
+        t(
+          "Ask your administrator to allocate a Sender ID first.|请先联系管理员分配发送方。",
+        ),
+      );
     p.edit(
       <Editor
         title="New workflow|新流程"
@@ -1198,6 +1244,11 @@ function Campaigns(p: Props) {
           label="Workspace|工作区"
           id="product"
           options={p.products.map((r) => [String(r.id), r.name])}
+        />
+        <Field
+          label="Sender ID|发送方 ID"
+          id="sender"
+          options={[["", t("Select a Sender ID|请选择发送方")], ...senders]}
         />
         <div className="pair">
           <Field
@@ -1230,6 +1281,7 @@ function Campaigns(p: Props) {
           <Table
             headers={[
               "Workflow|流程",
+              "Sender ID|发送方 ID",
               "Trigger|触发条件",
               "Lists|列表",
               "Message|短信",
@@ -1238,6 +1290,7 @@ function Campaigns(p: Props) {
             ]}
             rows={state.flows.map((f) => [
               f.name,
+              f.sender || "—",
               f.trigger === "Daily"
                 ? f.time + " · " + state.timezone
                 : f.trigger,
@@ -1283,6 +1336,7 @@ function Campaigns(p: Props) {
         state.drafts.map((d) => (
           <article className="line" key={d.id}>
             <b>{d.name}</b>
+            {d.sender && <span>{d.sender}</span>}
             <Badge value="Draft" />
             <Link href={"/tasks/new?draft=" + d.id}>
               {t("Open draft →|打开草稿 →")}
@@ -1298,6 +1352,7 @@ function Campaigns(p: Props) {
         <Table
           headers={[
             "Campaign|活动",
+            "Sender ID|发送方 ID",
             "Send time (PHT)|发送时间 (PHT)",
             "Status|状态",
             "Audience|人数",
@@ -1321,6 +1376,7 @@ function Campaigns(p: Props) {
                 {task.name}
                 {job?.data.c.gateway === "test" && " · Sandbox"}
               </Link>,
+              job?.data.c.sender || "—",
               date(job?.due ?? task.createdAt, "Asia/Manila"),
               <>
                 <Badge value={job?.status ?? task.status} />
@@ -2267,8 +2323,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
 }
 function Connections(p: Props) {
   const { t, state } = p;
-  const { user } = useAuth();
-  const senderAllowed = !!user && can(user, "useSenderId");
+  const today = senderDate();
   function gateway(g?: Gateway) {
     p.edit(<GatewayEditor p={p} gateway={g} />);
   }
@@ -2302,7 +2357,13 @@ function Connections(p: Props) {
             <Field
               label="Carrier approval|运营商审批"
               id="status"
-              options={["Pending", "Approved", "Rejected"]}
+              options={[
+                "Pending",
+                "Approved",
+                "Suspended",
+                "Rejected",
+                "Revoked",
+              ]}
               value={row?.status}
             />
             <Field
@@ -2322,7 +2383,7 @@ function Connections(p: Props) {
           />
           {p.admin && (
             <Field
-              label="Expiry|到期"
+              label="Expires at end of day (PHT)|到期日（菲律宾时间）"
               type="date"
               optional
               id="expiry"
@@ -2340,20 +2401,21 @@ function Connections(p: Props) {
       </Editor>,
     );
   }
-  if (p.admin && !p.client && p.page === "senders") return <SenderReviews />;
+  if (p.admin && !p.client && p.page === "senders")
+    return <SenderAllocations />;
   return p.page === "senders" ? (
     <>
       <div className="line">
         <small>
           {t(
             p.admin
-              ? "Record approvals obtained from your carrier.|记录运营商已确认的审批状态。"
+              ? "Allocate only carrier-approved IDs. Suspend or revoke an ID to stop future use.|仅分配运营商批准的发送方。暂停或撤销可阻止后续使用。"
               : "Your administrator manages Sender IDs.|发送方由管理员管理。",
           )}
         </small>
-        {senderAllowed && (
+        {p.admin && (
           <button onClick={() => sender()}>
-            + {t(p.admin ? "Sender ID|发送方" : "Request Sender ID|申请发送方")}
+            + {t("Allocate Sender ID|分配发送方")}
           </button>
         )}
       </div>
@@ -2368,21 +2430,11 @@ function Connections(p: Props) {
         ]}
         rows={state.senders.map((s) => [
           s.name,
-          <Badge
-            value={
-              s.expiry &&
-              s.expiry <
-                new Date().toLocaleDateString("sv-SE", {
-                  timeZone: state.timezone,
-                })
-                ? "Expired"
-                : s.status
-            }
-          />,
+          <Badge value={senderStatus(s, today)} />,
           gatewayName(p, s.gateway) || "All",
           s.countries,
           s.expiry || "—",
-          (p.admin || (senderAllowed && s.status === "Pending")) && (
+          p.admin && (
             <div className="row">
               <button onClick={() => sender(s)}>{t("Edit|编辑")}</button>
               <Remove
@@ -2400,7 +2452,7 @@ function Connections(p: Props) {
       <div className="line">
         <p>
           {t(
-            "The aggregator sets the default sender. Set the client’s SMS rate in Account Details.|默认发送方由聚合商设置。请在账户详情中设置客户短信费率。",
+            "Allocate Sender IDs for the client’s routes. Set the SMS rate in Account Details.|请为客户线路分配发送方，并在账户详情中设置短信费率。",
           )}
         </p>
         {p.client && (
@@ -2496,29 +2548,102 @@ function ClientWorkspacePicker({ page }: { page: string }) {
   );
 }
 
-function SenderReviews() {
-  const { token } = useAuth();
+function SenderAllocations() {
+  const { token, user } = useAuth();
+  const t = useText();
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
   const query = useQuery<
-    { id: number; username: string; name: string; countries: string }[]
+    {
+      id: number;
+      username: string;
+      company: string | null;
+      name: string;
+      countries: string;
+      status: string;
+      expiry: string;
+      gateway: string;
+    }[]
   >({
-    queryKey: ["sender-review"],
+    queryKey: ["sender-review", user?.id],
     queryFn: () => api("sender-review", token),
+    staleTime: 0,
   });
+  const allocations = query.data ?? [];
+  const term = search.trim().toLowerCase();
+  const rows = allocations.filter(
+    (r) =>
+      (!status || r.status === status) &&
+      [r.username, r.company, r.name, r.gateway].some((v) =>
+        v?.toLowerCase().includes(term),
+      ),
+  );
   return (
     <>
       <ClientWorkspacePicker page="senders" />
-      {query.error && <p role="alert">{query.error.message}</p>}
-      <Table
-        headers={["Client|客户", "Sender|发送方", "Countries|国家", ""]}
-        rows={(query.data ?? []).map((row) => [
-          row.username,
-          row.name,
-          row.countries,
-          <Link href={`/admin/clients/${row.id}/studio/senders`}>
-            Review →
-          </Link>,
-        ])}
-      />
+      <article className="stack">
+        <div className="line">
+          <h2>{t("Sender ID allocations|发送方分配")}</h2>
+          <small aria-live="polite">
+            {rows.length} / {allocations.length}
+          </small>
+        </div>
+        <div className="pair">
+          <label>
+            {t("Search|搜索")}
+            <input
+              type="search"
+              value={search}
+              placeholder={t("Sender ID, client or gateway|发送方、客户或网关")}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <label>
+            {t("Status|状态")}
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">{t("All statuses|全部状态")}</option>
+              {[
+                "Approved",
+                "Pending",
+                "Suspended",
+                "Expired",
+                "Rejected",
+                "Revoked",
+              ].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        {query.isLoading ? (
+          <small>{t("Loading allocations…|正在加载分配记录…")}</small>
+        ) : query.error ? (
+          <p role="alert">{query.error.message}</p>
+        ) : (
+          <Table
+            headers={[
+              "Sender ID|发送方 ID",
+              "Client|客户",
+              "Status|状态",
+              "Gateway|网关",
+              "Countries|国家",
+              "Expiry (PHT)|到期（菲律宾时间）",
+              "",
+            ]}
+            rows={rows.map((row) => [
+              <strong>{row.name}</strong>,
+              row.company ? row.company + " · " + row.username : row.username,
+              <Badge value={row.status} />,
+              row.gateway || t("Any|任意"),
+              row.countries,
+              row.expiry || "—",
+              <Link href={`/admin/clients/${row.id}/studio/senders`}>
+                {t("Manage →|管理 →")}
+              </Link>,
+            ])}
+          />
+        )}
+      </article>
     </>
   );
 }
@@ -3026,15 +3151,7 @@ function Checks(p: Props) {
     ],
     [
       "Approved sender|已审批发送方",
-      state.senders.some(
-        (s) =>
-          s.status === "Approved" &&
-          (!s.expiry ||
-            s.expiry >=
-              new Date().toLocaleDateString("sv-SE", {
-                timeZone: state.timezone,
-              })),
-      ),
+      senderChoices(state.senders, p.gateways, false, new Date()).length > 0,
       p.to("senders"),
     ],
     [
