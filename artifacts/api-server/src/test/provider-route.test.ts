@@ -1,6 +1,11 @@
-import { plan, stateSchema } from "@workspace/api-zod/studio";
+import { managedCampaign, plan, stateSchema } from "@workspace/api-zod/studio";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GatewayError, providerRoute, verifyHost } from "../lib/provider-route";
+import {
+  assignGatewaySender,
+  GatewayError,
+  providerRoute,
+  verifyHost,
+} from "../lib/provider-route";
 
 type SavedAddress = { protocol: "HTTP" | "HTTPS" | "SMPP"; host: string };
 const { gatewayAddress, gatewayHostInput } = await vi.importActual<{
@@ -64,6 +69,150 @@ describe("gateway editor", () => {
     expect(
       gatewayAddress("SMPP", gatewayHostInput(saved), saved),
     ).toMatchObject(saved);
+  });
+});
+
+describe("client gateway selection", () => {
+  const first = { ...providerRoute(input, [], true), enabled: true };
+  const second = {
+    ...first,
+    id: "00000000-0000-4000-8000-000000000002",
+    priority: 2,
+  };
+  const state = stateSchema.parse({
+    contacts: [
+      {
+        phone: "+639171234567",
+        consent: "Subscribed",
+        lists: [],
+        tags: "",
+        firstName: "",
+        lastName: "",
+        city: "",
+        company: "",
+        custom1: "",
+      },
+    ],
+  });
+  const settings = { id: second.id, clientLabel: "Alerts", sender: "NOTICE" };
+  const assigned = assignGatewaySender([first, second], state, {
+    ...settings,
+    confirmApproved: true,
+  });
+  const owner = { ...state, senders: assigned.senders };
+  const routes = [first, assigned.gateway];
+  const message = {
+    id: "00000000-0000-4000-8000-000000000003",
+    name: "Selected gateway",
+    product: 1,
+    body: "Hello",
+    numbers: "9171234567",
+    lists: [],
+    gateway: second.id,
+    consent: true,
+    sender: "FORGED",
+  };
+
+  it("requires approval and limits newly recorded SIDs to the selected gateway", () => {
+    expect(() => assignGatewaySender([first, second], state, settings)).toThrow(
+      /Confirm/,
+    );
+    expect(assigned.gateway).toEqual({ ...second, ...settings });
+    expect(assigned.senders[0]).toMatchObject({
+      name: "NOTICE",
+      gateway: second.id,
+      status: "Approved",
+      countries: "PH",
+    });
+    expect(() =>
+      assignGatewaySender(routes, owner, {
+        ...settings,
+        id: first.id,
+        clientLabel: "Other",
+        confirmApproved: true,
+      }),
+    ).toThrow(/approval/);
+    expect(() => assignGatewaySender([first], owner, settings)).toThrow(
+      /assigned/,
+    );
+    expect(
+      assignGatewaySender(routes, owner, { ...settings, sender: "" }).gateway
+        .sender,
+    ).toBe("");
+  });
+
+  it("rejects expired, pending and out-of-country SIDs even when confirmed", () => {
+    for (const patch of [
+      { expiry: "2001-01-01" },
+      { status: "Pending" },
+      { countries: "US" },
+    ]) {
+      const changed = stateSchema.parse({
+        senders: [{ ...owner.senders[0], ...patch }],
+      });
+      expect(() =>
+        assignGatewaySender(routes, changed, {
+          ...settings,
+          confirmApproved: true,
+        }),
+      ).toThrow(/approval/);
+      const live = managedCampaign(message, routes, false);
+      expect(
+        plan(live, { ...state, senders: changed.senders }, routes).error,
+      ).toMatch(/approval/);
+    }
+  });
+
+  it("uses only the selected gateway and its assigned SID, preserving automatic priority when requested", () => {
+    const live = managedCampaign(message, routes, false);
+    expect(live).toMatchObject({
+      gateway: second.id,
+      consent: false,
+      sender: "",
+    });
+    const result = plan(live, owner, routes);
+    expect(result.error).toBe("");
+    expect(result.messages[0].routes).toMatchObject([
+      { g: { id: second.id }, sender: "NOTICE" },
+    ]);
+    const automatic = managedCampaign(
+      { ...message, gateway: "priority" },
+      routes,
+      false,
+    );
+    expect(plan(automatic, owner, routes).messages[0].routes[0].g.id).toBe(
+      first.id,
+    );
+  });
+
+  it("rejects missing or paused choices at both queue and dispatch without rerouting", () => {
+    const queued = managedCampaign(message, routes, false);
+    for (const changed of [
+      [first],
+      [first, { ...assigned.gateway, enabled: false }],
+      [],
+    ]) {
+      const current = managedCampaign(message, changed, false);
+      expect(plan(current, owner, changed).error).toMatch(
+        /no longer available/,
+      );
+      expect(plan(queued, owner, changed).messages[0].routes).toHaveLength(0);
+    }
+  });
+
+  it("keeps a selection in preview without enabling the supplier route", () => {
+    const paused = routes.map((g) => ({ ...g, enabled: false }));
+    const draft = managedCampaign(message, paused, true);
+    const queued = managedCampaign(draft, paused, true);
+    expect(queued).toMatchObject({
+      gateway: "test",
+      previewGateway: second.id,
+      sender: "",
+    });
+    expect(plan(queued, owner, paused).messages[0].routes).toMatchObject([
+      { g: { id: second.id, enabled: false }, sender: "NOTICE" },
+    ]);
+    expect(plan(queued, owner, [first]).error).toMatch(/no longer available/);
   });
 });
 

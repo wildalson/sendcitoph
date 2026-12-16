@@ -32,7 +32,12 @@ import {
   type Gateway,
 } from "@workspace/api-zod/studio";
 import { open, seal, digest } from "../lib/vault";
-import { GatewayError, providerRoute, verifyHost } from "../lib/provider-route";
+import {
+  assignGatewaySender,
+  GatewayError,
+  providerRoute,
+  verifyHost,
+} from "../lib/provider-route";
 import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
@@ -93,7 +98,8 @@ async function workspace(tx: Tx, user: User) {
   // Keep historical connections for receipt reconciliation only.
   const gateways = saved
     .map((g) => gatewaySchema.parse(g.data))
-    .filter((g) => ["SMPP", "HTTPS", "HTTP"].includes(g.protocol));
+    .filter((g) => ["SMPP", "HTTPS", "HTTP"].includes(g.protocol))
+    .sort((a, b) => a.priority - b.priority);
   const base: Gateway = {
     id: "test",
     name: "Sandbox",
@@ -252,9 +258,7 @@ router.get("/studio", async (req, res) => {
               name:
                 g.id === "test"
                   ? "Sandbox"
-                  : g.id === "account"
-                    ? "Assigned route"
-                    : `Assigned route ${w.gateways.indexOf(g) + 1}`,
+                  : g.clientLabel || `Gateway ${g.priority}`,
               rate: g.id === "test" ? 0 : Number(user.smsRate),
             })),
         history:
@@ -331,7 +335,6 @@ async function enqueue(
   }
   const firstSender = result.messages[0]?.routes[0]?.sender;
   const taskSender =
-    simulated &&
     firstSender &&
     result.messages.every((m) => m.routes[0]?.sender === firstSender)
       ? firstSender
@@ -555,13 +558,17 @@ router.post("/studio", async (req, res) => {
     }
     const owner = user.id;
     requireAccess(
-      admin || !["Gateway", "Backup", "Restore", "Inspect"].includes(action),
+      admin ||
+        !["Gateway", "AssignSID", "Backup", "Restore", "Inspect"].includes(
+          action,
+        ),
     );
     requireAccess(
       client === undefined ||
         [
           "Save",
           "Gateway",
+          "AssignSID",
           "Pause",
           "Resume",
           "Reschedule",
@@ -656,6 +663,28 @@ router.post("/studio", async (req, res) => {
                   JSON.stringify(w.state[k as keyof State]),
               )
               .join(", ");
+          break;
+        }
+        case "AssignSID": {
+          const { gateway, senders } = assignGatewaySender(
+            w.gateways,
+            state,
+            data,
+          );
+          state.senders = senders;
+          const [updated] = await tx
+            .update(connections)
+            .set({ data: gateway })
+            .where(
+              and(eq(connections.id, gateway.id), eq(connections.owner, owner)),
+            )
+            .returning({ id: connections.id });
+          check(updated, "This gateway is no longer available.");
+          description =
+            "Gateway " +
+            gateway.id +
+            " · SID " +
+            (gateway.sender || "aggregator default");
           break;
         }
         case "Gateway": {
@@ -1051,7 +1080,9 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       : user.role === "client"
         ? {
             ...c,
-            gateway: simulate ? "test" : "priority",
+            // Preserve the queued gateway. It must still be enabled for this
+            // client when a scheduled job runs, or planning will reject it.
+            gateway: simulate ? "test" : c.gateway,
             sender: "",
             consent: simulate,
           }

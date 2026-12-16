@@ -300,8 +300,9 @@ export default function AdminClientDetail() {
         </div>
         <p className="text-xs text-muted-foreground">
           Choose HTTP API or SMPP. For HTTP API, paste the provider’s URL.
-          Separate backup hosts with commas. The aggregator sets the default sender.
-          Set the client rate in Account Details.
+          Separate backup hosts with commas. Use the SID column to assign an
+          approved Sender ID and name each gateway for the client. Set the
+          client rate in Account Details.
         </p>
         <Link
           href={`/admin/clients/${id}/studio/gateways`}

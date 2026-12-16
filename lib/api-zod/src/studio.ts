@@ -52,12 +52,14 @@ export const campaign = z.object({
   lists: z.array(name),
   numbers: z.string(),
   gateway: s,
+  previewGateway: z.uuid().optional(),
   sender: s,
   consent: z.boolean(),
 });
 export const gatewaySchema = z.object({
   id: z.uuid(),
   name,
+  clientLabel: z.string().trim().max(48).optional(),
   protocol: z.enum(["Laaffic", "SMPP", "HTTPS", "HTTP"]),
   smppTls: z.boolean().optional(),
   host: s,
@@ -174,18 +176,43 @@ export const stateSchema = z.object({
 export type State = z.infer<typeof stateSchema>;
 export type Campaign = z.infer<typeof campaign>;
 export type Contact = z.infer<typeof contact>;
-// A client always uses the operator's route priorities and gateway sender.
+export function approvedForGateway(
+  s: State["senders"][number],
+  g: Gateway,
+  today: string,
+) {
+  return (
+    s.status === "Approved" &&
+    (!s.expiry || s.expiry >= today) &&
+    (!s.gateway || s.gateway === g.id) &&
+    (s.countries === "ALL" ||
+      g.countries === "ALL" ||
+      s.countries
+        .split(/,\s*/)
+        .some((country) => g.countries.split(/,\s*/).includes(country)))
+  );
+}
+
+// An explicit selection stays pinned. Only the server can supply the sender.
 export function managedCampaign(
   campaign: Campaign,
   gateways: Gateway[],
   sandboxOnly: boolean,
 ): Campaign {
+  const selected =
+    campaign.gateway === "test"
+      ? campaign.previewGateway
+      : ["", "priority", "account", "cheapest"].includes(campaign.gateway)
+        ? undefined
+        : campaign.gateway;
   const sandbox =
     sandboxOnly ||
-    !gateways.some((gateway) => gateway.enabled && gateway.id !== "test");
+    (!selected &&
+      !gateways.some((gateway) => gateway.enabled && gateway.id !== "test"));
   return {
     ...campaign,
-    gateway: sandbox ? "test" : "priority",
+    gateway: sandbox ? "test" : (selected ?? "priority"),
+    previewGateway: sandbox ? selected : undefined,
     sender: "",
     consent: sandbox,
   };
@@ -197,6 +224,16 @@ export function plan(
   gateways: Gateway[],
   at = new Date(),
 ) {
+  // A preview can use a saved route's coverage and SID, but remains a
+  // zero-cost test job even after the workspace switches to live sending.
+  const preview = c.gateway === "test" ? c.previewGateway : undefined;
+  const requested = preview || c.gateway;
+  const pinned = !["test", "priority", "cheapest"].includes(requested);
+  const candidates = gateways.filter(
+    (g) =>
+      (g.enabled || !!preview) &&
+      (pinned || requested === "test" ? g.id === requested : g.id !== "test"),
+  );
   const contacts = new Map(state.contacts.map((r) => [r.phone, r]));
   const selected = new Set(
     state.contacts
@@ -221,10 +258,9 @@ export function plan(
     const country = phone(recipient)?.country;
     const supports = (codes: string) =>
       codes === "ALL" || codes.split(/,\s*/).includes(country ?? "");
-    // A simulation has no provider route. Only show a sender when the
-    // administrator has approved exactly one applicable identity.
+    // Only an unassigned simulation can infer a sender.
     const simulated =
-      c.gateway === "test" && !c.sender
+      requested === "test" && !c.sender
         ? state.senders.filter(
             (s) =>
               s.status === "Approved" &&
@@ -239,14 +275,11 @@ export function plan(
         tag,
     );
     const info = measure(content);
-    const routes = gateways
+    const routes = candidates
       .filter(
         (g) =>
-          g.enabled &&
           (g.protocol !== "SMPP" || info.segments === 1) &&
-          supports(g.countries) &&
-          (c.gateway === g.id ||
-            (["priority", "cheapest"].includes(c.gateway) && g.id !== "test")),
+          supports(g.countries),
       )
       .map((g) => ({
         g,
@@ -281,16 +314,21 @@ export function plan(
   const tooLong =
     characterCount(c.body) > SMS_CHARACTER_LIMIT ||
     messages.some((m) => characterCount(m.content) > SMS_CHARACTER_LIMIT);
-  const error = tooLong
-    ? "SMS content must be 160 characters or fewer after personalization."
-    : invalid
-      ? "Check invalid phone numbers"
-      : !messages.length
-        ? "No eligible recipients"
-        : messages.some((m) => !m.content.trim() || m.content.includes("{{"))
-          ? "Complete the message and missing contact fields"
-          : messages.some((m) => !m.routes.length)
-            ? "Check gateway coverage, sender approval and message length"
-            : "";
+  const error =
+    pinned && !candidates.length
+      ? "This gateway is no longer available. Choose another gateway."
+      : tooLong
+        ? "SMS content must be 160 characters or fewer after personalization."
+        : invalid
+          ? "Check invalid phone numbers"
+          : !messages.length
+            ? "No eligible recipients"
+            : messages.some(
+                  (m) => !m.content.trim() || m.content.includes("{{"),
+                )
+              ? "Complete the message and missing contact fields"
+              : messages.some((m) => !m.routes.length)
+                ? "Check gateway coverage, sender approval and message length"
+                : "";
   return { messages, excluded, invalid, error };
 }

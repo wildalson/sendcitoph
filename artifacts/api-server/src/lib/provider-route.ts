@@ -1,5 +1,11 @@
 import { isIP } from "node:net";
-import { gatewaySchema, type Gateway } from "@workspace/api-zod/studio";
+import {
+  approvedForGateway,
+  gatewaySchema,
+  stateSchema,
+  type Gateway,
+  type State,
+} from "@workspace/api-zod/studio";
 
 export class GatewayError extends Error {}
 
@@ -98,6 +104,69 @@ export function verifyHost(g: Gateway) {
   return urls;
 }
 
+// Only the administrator can update a client label and assigned SID. The
+// gateway credentials and provider connection settings are left untouched.
+export function assignGatewaySender(
+  routes: Gateway[],
+  state: State,
+  input: {
+    id: string;
+    clientLabel: string;
+    sender: string;
+    confirmApproved?: boolean;
+  },
+) {
+  const gateway = routes.find((g) => g.id !== "test" && g.id === input?.id);
+  if (!gateway)
+    throw new GatewayError("Choose a gateway assigned to this client.");
+  if (typeof input.sender !== "string")
+    throw new GatewayError("Choose a Sender ID or aggregator default.");
+  const sender = input.sender.trim();
+  const clientLabel = gatewaySchema.shape.clientLabel.parse(input.clientLabel);
+  const label = clientLabel || `Gateway ${gateway.priority}`;
+  if (
+    routes.some(
+      (other) =>
+        other.id !== "test" &&
+        other.id !== gateway.id &&
+        (other.clientLabel || `Gateway ${other.priority}`).toLowerCase() ===
+          label.toLowerCase(),
+    )
+  )
+    throw new GatewayError("Choose a different client gateway name.");
+  const today = new Date().toLocaleDateString("sv-SE", {
+    timeZone: state.timezone,
+  });
+  const existing = state.senders.find((s) => s.name === sender);
+  let senders = state.senders;
+  if (sender && existing && !approvedForGateway(existing, gateway, today))
+    throw new GatewayError(
+      "This SID needs current approval for this gateway. Check Manage Sender IDs.",
+    );
+  if (sender && !existing) {
+    if (input.confirmApproved !== true)
+      throw new GatewayError(
+        "Confirm aggregator approval before assigning a new SID.",
+      );
+    senders = stateSchema.shape.senders.parse([
+      ...state.senders,
+      {
+        name: sender,
+        gateway: gateway.id,
+        status: "Approved",
+        countries: gateway.countries,
+        expiry: "",
+        notes: "",
+        reference: "",
+      },
+    ]);
+  }
+  return {
+    gateway: gatewaySchema.parse({ ...gateway, sender, clientLabel }),
+    senders,
+  };
+}
+
 // The operator enters connection details only. The client's retail price is
 // stored on the account and never derived from the supplier route.
 export function providerRoute(
@@ -132,6 +201,7 @@ export function providerRoute(
     name: sameEndpoint
       ? previous.name
       : url.host + (urls.length > 1 ? " (+" + (urls.length - 1) + ")" : ""),
+    clientLabel: previous?.clientLabel,
     countries: previous?.countries ?? "PH",
     priority:
       previous?.priority ??

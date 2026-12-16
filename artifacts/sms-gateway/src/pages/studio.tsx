@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Redirect, useParams, useLocation } from "wouter";
 import {
   ArrowUpRight,
+  Pencil,
   RefreshCw,
   Plus,
   X,
@@ -39,6 +40,7 @@ import {
 import { amountText, formatPhp as money } from "@/lib/amount";
 import {
   SMS_CHARACTER_LIMIT,
+  approvedForGateway,
   characterCount,
   fields,
   measure,
@@ -749,22 +751,49 @@ function Compose(p: Props) {
   const approved = p.assignedSenders.filter(
     (s) => s.status === "Approved" && (!s.expiry || s.expiry >= today),
   );
-  const assigned = unique(approved.map((s) => s.name));
-  const actualSenders = unique(
-    messages.map((m) => m.routes[0]?.sender).filter(Boolean),
+  const choices = p.gateways.filter(
+    (g) => g.id !== "test" && (p.sandboxOnly || g.enabled),
   );
-  const senderLabel =
-    (actualSenders.length ? actualSenders : assigned).join(", ") ||
-    t("Set by aggregator|由聚合商设置");
+  const choiceId =
+    current.previewGateway ??
+    (current.gateway === "test" ? "priority" : current.gateway);
+  const chosen = choices.find((g) => g.id === choiceId);
+  const unavailable = choiceId !== "priority" && !chosen;
+  const sidInvalid =
+    chosen?.sender &&
+    !approved.some(
+      (s) => s.name === chosen.sender && approvedForGateway(s, chosen, today),
+    );
+  const fallback = t("Set by aggregator|由聚合商设置");
+  const assigned = unique(
+    current.gateway === "test"
+      ? approved.map((s) => s.name)
+      : choices.map((g) => g.sender || fallback),
+  );
+  const actualSenders = unique(
+    messages.flatMap((m) =>
+      m.routes.length ? [m.routes[0].sender || fallback] : [],
+    ),
+  );
+  const senderLabel = unavailable
+    ? "—"
+    : chosen
+      ? chosen.sender || fallback
+      : (actualSenders.length ? actualSenders : assigned).join(", ") ||
+        fallback;
   const previewSender =
-    !first && current.gateway === "test" && assigned.length === 1
-      ? assigned[0]
-      : first?.routes[0]?.sender ||
-        t(
-          current.gateway === "test"
-            ? "Simulation|模拟"
-            : "Aggregator default|聚合商默认",
-        );
+    chosen ||
+    unavailable ||
+    (!first && current.gateway !== "test" && assigned.length === 1)
+      ? senderLabel
+      : !first && current.gateway === "test" && assigned.length === 1
+        ? assigned[0]
+        : first?.routes[0]?.sender ||
+          t(
+            current.gateway === "test"
+              ? "Simulation|模拟"
+              : "Aggregator default|聚合商默认",
+          );
   const carrierCounts = new Map<string, number>();
   for (const { recipient } of messages) {
     const carrier =
@@ -774,7 +803,7 @@ function Compose(p: Props) {
   const cost = messages.reduce(
     (total, message) =>
       total +
-      (message.routes[0]?.g.id === "test"
+      (current.gateway === "test"
         ? 0
         : (account?.smsRate ?? 0) * message.info.segments),
     0,
@@ -798,6 +827,7 @@ function Compose(p: Props) {
     if (
       !confirm(
         question +
+          (chosen ? "\n" + chosen.name + " · " + senderLabel : "") +
           "\n" +
           t("Recipients|收件人数") +
           " · " +
@@ -861,21 +891,62 @@ function Compose(p: Props) {
               {t("Set up a workspace →|设置工作区 →")}
             </Link>
           )}
-          <div className="line rounded-lg border border-violet-100 bg-violet-50/60 px-3.5 py-3">
+          <div className="pair items-center rounded-lg border border-violet-100 bg-violet-50/60 px-3.5 py-3">
+            <label>
+              {t("Gateway|网关")}
+              <select
+                name="gateway"
+                value={choiceId}
+                disabled={!choices.length && !unavailable}
+                onChange={(e) =>
+                  update({ gateway: e.target.value, previewGateway: undefined })
+                }
+              >
+                <option value="priority">
+                  {t(
+                    choices.length
+                      ? "Automatic|自动选择"
+                      : "Simulation only|仅模拟发送",
+                  )}
+                </option>
+                {unavailable && (
+                  <option value={choiceId} disabled>
+                    {t("Gateway unavailable|网关不可用")}
+                  </option>
+                )}
+                {choices.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                    {g.sender ? " · " + g.sender : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
             <div>
-              <small>{t("Sender ID|发送方 ID")}</small>
-              <div className="font-semibold" data-testid="assigned-senders">
+              <small>{t("Sender ID (SID)|发送方 ID")}</small>
+              <div
+                className="font-semibold break-words"
+                data-testid="assigned-senders"
+              >
                 {senderLabel}
               </div>
-            </div>
-            <small className="flex items-center gap-1.5">
-              <ShieldCheck size={15} />{" "}
-              {t(
-                assigned.length
-                  ? "Approved by your administrator|由管理员批准"
-                  : "Assigned at delivery|发送时分配",
+              {unavailable || sidInvalid ? (
+                <small role="alert">
+                  {t(
+                    "Choose another gateway or contact your administrator.|请选择其他网关或联系管理员。",
+                  )}
+                </small>
+              ) : (
+                <small className="flex items-center gap-1.5">
+                  <ShieldCheck size={14} />
+                  {t(
+                    senderLabel === fallback
+                      ? "Assigned at delivery|发送时分配"
+                      : "Admin approved|管理员已批准",
+                  )}
+                </small>
               )}
-            </small>
+            </div>
           </div>
           <fieldset className="sendTiming">
             <div className="line">
@@ -2265,6 +2336,97 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
     </Editor>
   );
 }
+function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
+  const { t, state } = p;
+  const today = new Date().toLocaleDateString("sv-SE", {
+    timeZone: state.timezone,
+  });
+  const approved = state.senders.filter((s) =>
+    approvedForGateway(s, gateway, today),
+  );
+  const [choice, setChoice] = useState(gateway.sender);
+  const stale =
+    !!gateway.sender && !approved.some((s) => s.name === gateway.sender);
+  const create = choice === "__new__";
+  return (
+    <Editor
+      title="Assign Sender ID (SID)|分配发送方 ID"
+      submit={(values, form) => {
+        p.act("AssignSID", {
+          data: {
+            id: gateway.id,
+            clientLabel: values.clientLabel.trim(),
+            sender: create ? values.newSender.trim() : choice,
+            confirmApproved: create && form.has("approved"),
+          },
+        });
+      }}
+    >
+      <small>
+        {p.clientName} · {gateway.name}
+      </small>
+      <label>
+        {t("Gateway name shown to client|客户看到的网关名称")}
+        <input
+          name="clientLabel"
+          maxLength={48}
+          defaultValue={gateway.clientLabel}
+          placeholder={`Gateway ${gateway.priority}`}
+        />
+      </label>
+      <label>
+        {t("Sender ID (SID)|发送方 ID")}
+        <select
+          name="sid"
+          value={choice}
+          onChange={(e) => setChoice(e.target.value)}
+        >
+          <option value="">{t("Aggregator default|聚合商默认")}</option>
+          {stale && (
+            <option value={gateway.sender} disabled>
+              {gateway.sender} · {t("Approval required|需要审批")}
+            </option>
+          )}
+          {approved.map((s) => (
+            <option key={s.name} value={s.name}>
+              {s.name}
+            </option>
+          ))}
+          <option value="__new__">
+            {t("+ Add approved SID|+ 添加已获批的发送方 ID")}
+          </option>
+        </select>
+      </label>
+      {create && (
+        <>
+          <label>
+            {t(
+              "Brand (3–11 characters) or phone number|品牌（3–11 个字符）或号码",
+            )}
+            <input
+              name="newSender"
+              required
+              maxLength={16}
+              pattern="(?=[a-zA-Z0-9 ]*[a-zA-Z])[a-zA-Z0-9 ]{3,11}|[+]?[0-9]{3,15}"
+            />
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="approved" required />
+            {t(
+              "I confirm the aggregator approved this SID for this gateway.|我确认聚合商已批准此网关使用该发送方 ID。",
+            )}
+          </label>
+        </>
+      )}
+      <small>
+        {t(
+          "Clients can choose the gateway. Only administrators can change its SID.|客户可以选择网关。只有管理员可以更改发送方 ID。",
+        )}
+      </small>
+    </Editor>
+  );
+}
+
 function Connections(p: Props) {
   const { t, state } = p;
   const { user } = useAuth();
@@ -2400,7 +2562,7 @@ function Connections(p: Props) {
       <div className="line">
         <p>
           {t(
-            "The aggregator sets the default sender. Set the client’s SMS rate in Account Details.|默认发送方由聚合商设置。请在账户详情中设置客户短信费率。",
+            "Assign a Sender ID (SID) and a name for each client gateway. Leave the SID blank to use the aggregator default.|为每个客户网关分配发送方 ID 和名称。留空则使用聚合商默认发送方。",
           )}
         </p>
         {p.client && (
@@ -2416,9 +2578,22 @@ function Connections(p: Props) {
         </button>
       </div>
       <Table
-        headers={["Gateway|网关", "Protocol|协议", "Status|状态", ""]}
+        headers={[
+          "Gateway|网关",
+          "Protocol|协议",
+          "SID|发送方 ID",
+          "Status|状态",
+          "",
+        ]}
         rows={p.gateways.map((g) => [
-          g.name,
+          g.id === "test" ? (
+            g.name
+          ) : (
+            <div>
+              <b>{g.clientLabel || `Gateway ${g.priority}`}</b>
+              <small className="block">{g.name}</small>
+            </div>
+          ),
           g.id === "test"
             ? "Local"
             : g.protocol === "SMPP"
@@ -2428,6 +2603,22 @@ function Connections(p: Props) {
               : g.protocol === "HTTPS" || g.protocol === "HTTP"
                 ? "HTTP API · " + g.protocol
                 : t("Legacy|旧版"),
+          g.id === "test" ? (
+            "—"
+          ) : (
+            <button
+              type="button"
+              className="inline-flex items-center gap-2"
+              aria-label={
+                t("Set SID for |设置发送方 ID · ") +
+                (g.clientLabel || `Gateway ${g.priority}`)
+              }
+              onClick={() => p.edit(<GatewaySID p={p} gateway={g} />)}
+            >
+              {g.sender || t("Set SID|设置发送方 ID")}
+              {g.sender ? <Pencil size={14} /> : <Plus size={14} />}
+            </button>
+          ),
           <Badge
             value={
               g.id === "test"
