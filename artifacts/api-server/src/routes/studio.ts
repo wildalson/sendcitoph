@@ -22,7 +22,6 @@ import {
 } from "@workspace/db";
 import {
   campaign,
-  gatewaySchema,
   managedCampaign,
   phone,
   plan,
@@ -36,8 +35,10 @@ import {
   assignGatewaySender,
   GatewayError,
   providerRoute,
+  readGateway,
   verifyHost,
 } from "../lib/provider-route";
+import { plainSmppForAll } from "../lib/gateway-network";
 import { deliveryReason } from "../lib/delivery-reason";
 import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
@@ -100,7 +101,7 @@ async function workspace(tx: Tx, user: User) {
     .where(eq(connections.owner, owner));
   // Keep historical connections for receipt reconciliation only.
   const gateways = saved
-    .map((g) => gatewaySchema.parse(g.data))
+    .map((g) => readGateway(g.data))
     .filter((g) => ["SMPP", "HTTPS", "HTTP"].includes(g.protocol))
     .sort((a, b) => a.priority - b.priority);
   const base: Gateway = {
@@ -235,6 +236,7 @@ router.get("/studio", async (req, res) => {
         saved: undefined,
         admin,
         sandboxOnly,
+        plainSmppForAll: admin && plainSmppForAll(),
         smsRate: Number(user.smsRate),
         reportsAllowed: admin || permitted(user, "viewDeliveryReports"),
         clientName: user.username,
@@ -739,7 +741,7 @@ router.post("/studio", async (req, res) => {
             );
           let secret = existing?.secret;
           if (credentials) {
-            const prior = existing && gatewaySchema.parse(existing.data);
+            const prior = existing && readGateway(existing.data);
             const same =
               prior &&
               prior.host === g.host &&
@@ -759,7 +761,7 @@ router.post("/studio", async (req, res) => {
           }
           check(secret, "Enter the gateway credentials.");
           if (existing) {
-            const previous = gatewaySchema.parse(existing.data);
+            const previous = readGateway(existing.data);
             if (
               credentials ||
               previous.protocol !== g.protocol ||

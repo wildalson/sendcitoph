@@ -106,6 +106,7 @@ type Data = {
   logins: { createdAt: string; ipAddress: string; success: boolean }[];
   admin: boolean;
   sandboxOnly: boolean;
+  plainSmppForAll: boolean;
   smsRate: number;
   assignedSenders: State["senders"];
   clientName: string;
@@ -2215,12 +2216,12 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
   const [portText, setPortText] = useState(
     String(existing?.protocol === "SMPP" ? existing.port : 2775),
   );
-  // The server pins each plaintext exception to the exact saved endpoint.
   const plain =
     smpp &&
-    existing?.smppTls === false &&
-    existing.host === host &&
-    existing.port === Number(portText);
+    (p.plainSmppForAll ||
+      (existing?.smppTls === false &&
+        existing.host === host &&
+        existing.port === Number(portText)));
   return (
     <Editor
       title={gateway ? "Edit gateway|编辑网关" : "Add gateway|添加网关"}
@@ -2370,14 +2371,23 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           </div>
           <small id="gateway-host-hint" className="block mt-1.5">
             {t(
-              plain
-                ? "This connection sends credentials, phone numbers and SMS text without encryption. Changing the host or port requires TLS.|此连接以明文传输凭据、手机号码和短信内容。更改主机或端口后必须使用 TLS。"
-                : smpp
-                  ? "Enter the public host and TLS port from your aggregator. Separate backup hosts with commas. All hosts share the same port.|填写聚合商提供的公网主机和 TLS 端口。多个备用主机用逗号分隔，所有主机共用同一端口。"
-                  : "Enter the aggregator’s public HTTPS URL. Separate backup hosts with commas.|输入聚合商的公网 HTTPS 网址。备用主机用逗号分隔。",
+              plain && p.plainSmppForAll
+                ? "Use the aggregator’s plain SMPP port. Separate backup hosts with commas. All hosts share the same port.|请输入聚合商的明文 SMPP 端口。备用主机用逗号分隔，所有主机共用同一端口。"
+                : plain
+                  ? "Changing the host or port requires TLS.|更改主机或端口后必须使用 TLS。"
+                  : smpp
+                    ? "Enter the public host and TLS port from your aggregator. Separate backup hosts with commas. All hosts share the same port.|填写聚合商提供的公网主机和 TLS 端口。多个备用主机用逗号分隔，所有主机共用同一端口。"
+                    : "Enter the aggregator’s public HTTPS URL. Separate backup hosts with commas.|输入聚合商的公网 HTTPS 网址。备用主机用逗号分隔。",
             )}
           </small>
         </div>
+        {plain && (
+          <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {t(
+              "This connection sends credentials, phone numbers and SMS text without encryption.|此连接以明文传输凭据、手机号码和短信内容。",
+            )}
+          </p>
+        )}
         <div className="pair">
           <Field
             label={smpp ? "System ID|系统 ID" : "API key|API 密钥"}

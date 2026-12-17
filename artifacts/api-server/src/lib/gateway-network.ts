@@ -132,14 +132,21 @@ export const gatewayLookup: LookupFunction = (host, options, callback) => {
   });
 };
 
-// A legacy exception belongs to one stored route and one literal IPv4
-// destination. Never infer plaintext from a timeout, DNS or port number.
+// Only the server can select a deployment-wide transport. Exact match so
+// adding a malformed entry to an existing pin list cannot downgrade TLS.
+export function plainSmppForAll() {
+  return process.env.SENDCITO_PLAIN_SMPP_ROUTES === "all";
+}
+
+// Also used for restored routes and receipt queries, which can carry a
+// transport flag from before the server policy changed.
 export function useSmppTls(route: {
   id?: string;
   host: string;
   port: number;
   smppTls?: boolean;
 }): boolean {
+  if (plainSmppForAll()) return false;
   if (route.smppTls === true) return true;
   if (
     route.smppTls === false &&

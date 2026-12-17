@@ -7,7 +7,12 @@ import {
   type State,
 } from "@workspace/api-zod/studio";
 
-import { GatewayError, requirePublicHost, useSmppTls } from "./gateway-network";
+import {
+  GatewayError,
+  plainSmppForAll,
+  requirePublicHost,
+  useSmppTls,
+} from "./gateway-network";
 export { GatewayError };
 
 const settings = gatewaySchema.pick({
@@ -18,6 +23,14 @@ const settings = gatewaySchema.pick({
   enabled: true,
   smppTls: true,
 });
+
+// Use the effective transport consistently for the editor, credential reuse
+// checks and persistence, even when loading a pre-policy gateway.
+export function readGateway(data: unknown): Gateway {
+  const gateway = gatewaySchema.parse(data);
+  if (gateway.protocol === "SMPP" && plainSmppForAll()) gateway.smppTls = false;
+  return gateway;
+}
 
 type Address = Pick<Gateway, "protocol" | "host" | "port">;
 
@@ -190,7 +203,7 @@ export function providerRoute(
     previous.protocol === values.protocol &&
     previous.host === values.host &&
     (values.protocol !== "SMPP" || previous.port === values.port);
-  const g = gatewaySchema.parse({
+  const g = readGateway({
     ...values,
     port: Number(url.port || values.port),
     name: sameEndpoint

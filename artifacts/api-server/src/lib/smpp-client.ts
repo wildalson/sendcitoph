@@ -4,6 +4,7 @@ import { isIP } from "node:net";
 import {
   connectionFailure,
   useSmppTls,
+  gatewayLookup,
   gatewayTls,
   requirePublicHost,
 } from "./gateway-network";
@@ -129,7 +130,7 @@ async function connect(
     host,
     port: credentials.port,
     tls,
-    ...(tls ? gatewayTls : {}),
+    ...(tls ? gatewayTls : { lookup: gatewayLookup }),
     ...(tls && !isIP(host) ? { servername: host } : {}),
     connectTimeout: CONNECT_TIMEOUT_MS,
   });
@@ -202,7 +203,7 @@ async function openBoundSession(
   credentials: SmppCredentials,
 ): Promise<SmppSession> {
   let lastFailure = new SessionFailure("Could not connect to the SMS gateway.");
-  // Validate the complete endpoint list before splitting for TLS failover.
+  // Select the same transport for every host, including failover.
   const tls = useSmppTls(credentials);
   for (const address of credentials.host.split(",")) {
     let session: SmppSession | undefined;

@@ -4,6 +4,7 @@ import {
   assignGatewaySender,
   GatewayError,
   providerRoute,
+  readGateway,
   verifyHost,
 } from "../lib/provider-route";
 
@@ -243,6 +244,53 @@ describe("client gateway selection", () => {
 });
 
 describe("aggregator routes", () => {
+  it("applies the server-wide plain policy to new, restored and edited SMPP routes only", () => {
+    vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", "all");
+    try {
+      const first = providerRoute(input, [], false);
+      expect(first.smppTls).toBe(false);
+      const restored = { ...first, smppTls: true, sender: "Example" };
+      expect(readGateway(restored)).toMatchObject({
+        smppTls: false,
+        sender: "Example",
+      });
+      const edited = providerRoute(
+        { ...restored, host: "backup.example.test, 1.1.1.1", port: 2785 },
+        [restored],
+        false,
+      );
+      expect(edited).toMatchObject({
+        smppTls: false,
+        enabled: true,
+        port: 2785,
+      });
+      expect(verifyHost(edited)).toHaveLength(2);
+      expect(() =>
+        verifyHost({ ...edited, host: "primary.test,10.0.0.1" }),
+      ).toThrow(GatewayError);
+      const https = providerRoute({ ...input, protocol: "HTTPS" }, [], false);
+      expect(https.smppTls).toBeUndefined();
+      expect(verifyHost(https)[0].protocol).toBe("https:");
+      expect(() => verifyHost({ ...https, protocol: "HTTP" })).toThrow(
+        GatewayError,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not interpret a list containing all as a global setting", () => {
+    vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", "all,other");
+    try {
+      expect(providerRoute(input, [], false).smppTls).toBe(true);
+      expect(() =>
+        providerRoute({ ...input, smppTls: false }, [], false),
+      ).toThrow(GatewayError);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps TLS as default and rechecks the legacy exception on every use", () => {
     const config = { ...input, host: "1.1.1.1", port: 8001 };
     vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", `${input.id}@1.1.1.1:8001`);

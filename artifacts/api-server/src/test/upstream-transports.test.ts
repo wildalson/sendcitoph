@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { gatewayLookup } from "../lib/gateway-network";
 import { deliveryReason } from "../lib/delivery-reason";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -70,43 +71,59 @@ describe("upstream SMPP", () => {
     );
   }
 
-  it("binds over TCP for the pinned route and uses that transport for receipt queries", async () => {
-    allowPinned();
-    const send = smppSession(),
-      query = smppSession();
-    smpp.connect.mockReturnValueOnce(send).mockReturnValueOnce(query);
-    for (const s of [send, query])
-      s.bind_transceiver.mockImplementation((_o, cb) =>
-        cb({ command_status: 0 }),
+  it.each([
+    { policy: "pinned", config: pinned },
+    { policy: "all", config: smppCredentials },
+    {
+      policy: "all",
+      config: { ...smppCredentials, smppTls: undefined, port: 2775 },
+    },
+  ])(
+    "uses TCP for submissions and receipt queries with $policy and port $config.port",
+    async ({ policy, config }) => {
+      if (policy === "pinned") allowPinned();
+      else vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", "all");
+      const send = smppSession(),
+        query = smppSession();
+      smpp.connect.mockReturnValueOnce(send).mockReturnValueOnce(query);
+      for (const s of [send, query])
+        s.bind_transceiver.mockImplementation((_o, cb) =>
+          cb({ command_status: 0 }),
+        );
+      send.submit_sm.mockImplementation((_o, cb) =>
+        cb({ command_status: 0, message_id: "ref" }),
       );
-    send.submit_sm.mockImplementation((_o, cb) =>
-      cb({ command_status: 0, message_id: "ref" }),
-    );
-    query.query_sm.mockImplementation((_o, cb) =>
-      cb({ command_status: 0, message_id: "ref", message_state: 2 }),
-    );
-    const pending = sendMessagesOverSmpp(pinned, [message]);
-    expect(send.bind_transceiver).not.toHaveBeenCalled();
-    send.emit("connect");
-    expect((await pending)[0]).toMatchObject({
-      status: "submitted",
-      messageId: "ref",
-    });
-    const reports = queryMessagesOverSmpp(pinned, [
-      { messageId: "ref", senderId: "Example" },
-    ]);
-    query.emit("connect");
-    expect((await reports).get("ref")?.sendResult).toBe("delivered");
-    for (const s of [send, query]) {
-      expect(s.destroy).toHaveBeenCalledOnce();
-      expect(s.bind_transceiver).toHaveBeenCalledOnce();
-    }
-    expect(smpp.connect).toHaveBeenCalledTimes(2);
-    for (const [opts] of smpp.connect.mock.calls) {
-      expect(opts).toMatchObject({ host: pinned.host, port: 8001, tls: false });
-      expect(opts).not.toHaveProperty("servername");
-    }
-  });
+      query.query_sm.mockImplementation((_o, cb) =>
+        cb({ command_status: 0, message_id: "ref", message_state: 2 }),
+      );
+      const pending = sendMessagesOverSmpp(config, [message]);
+      expect(send.bind_transceiver).not.toHaveBeenCalled();
+      send.emit("connect");
+      expect((await pending)[0]).toMatchObject({
+        status: "submitted",
+        messageId: "ref",
+      });
+      const reports = queryMessagesOverSmpp(config, [
+        { messageId: "ref", senderId: "Example" },
+      ]);
+      query.emit("connect");
+      expect((await reports).get("ref")?.sendResult).toBe("delivered");
+      for (const s of [send, query]) {
+        expect(s.destroy).toHaveBeenCalledOnce();
+        expect(s.bind_transceiver).toHaveBeenCalledOnce();
+      }
+      expect(smpp.connect).toHaveBeenCalledTimes(2);
+      for (const [opts] of smpp.connect.mock.calls) {
+        expect(opts).toMatchObject({
+          host: config.host,
+          port: config.port,
+          tls: false,
+          lookup: gatewayLookup,
+        });
+        expect(opts).not.toHaveProperty("servername");
+      }
+    },
+  );
 
   it.each([
     { id: "00000000-0000-4000-8000-000000000002" },
@@ -269,40 +286,51 @@ describe("upstream SMPP", () => {
     expect(session.destroy).toHaveBeenCalledOnce();
   });
 
-  it("binds the next host over the same transport before sending", async () => {
-    const first = smppSession();
-    const second = smppSession();
-    smpp.connect.mockReturnValueOnce(first).mockReturnValueOnce(second);
-    second.bind_transceiver.mockImplementation((_opts, callback) =>
-      callback({ command_status: 0 }),
-    );
-    second.submit_sm.mockImplementation((_opts, callback) =>
-      callback({ command_status: 0, message_id: "receipt" }),
-    );
-    const pending = sendMessagesOverSmpp(
-      { ...smppCredentials, host: "primary.test, backup.test", smppTls: true },
-      [message],
-    );
-    first.emit("error", new Error("refused"));
-    await vi.waitFor(() => expect(smpp.connect).toHaveBeenCalledTimes(2));
-    expect(first.destroy).toHaveBeenCalledOnce();
-    expect(first.submit_sm).not.toHaveBeenCalled();
-    expect(smpp.connect).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        host: "backup.test",
-        tls: true,
-        servername: "backup.test",
-        rejectUnauthorized: true,
-      }),
-    );
-    second.emit("secureConnect");
-    await expect(pending).resolves.toMatchObject([
-      { status: "submitted", messageId: "receipt" },
-    ]);
-    expect(second.submit_sm).toHaveBeenCalledOnce();
-    expect(second.destroy).toHaveBeenCalledOnce();
-  });
+  it.each([true, false])(
+    "keeps TLS=%s on failover and checks DNS for both hosts",
+    async (tls) => {
+      if (!tls) vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", "all");
+      const first = smppSession();
+      const second = smppSession();
+      smpp.connect.mockReturnValueOnce(first).mockReturnValueOnce(second);
+      second.bind_transceiver.mockImplementation((_opts, callback) =>
+        callback({ command_status: 0 }),
+      );
+      second.submit_sm.mockImplementation((_opts, callback) =>
+        callback({ command_status: 0, message_id: "receipt" }),
+      );
+      const pending = sendMessagesOverSmpp(
+        {
+          ...smppCredentials,
+          host: "primary.test, backup.test",
+          smppTls: true,
+        },
+        [message],
+      );
+      first.emit("error", new Error("refused"));
+      await vi.waitFor(() => expect(smpp.connect).toHaveBeenCalledTimes(2));
+      expect(first.destroy).toHaveBeenCalledOnce();
+      expect(first.submit_sm).not.toHaveBeenCalled();
+      expect(smpp.connect).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          host: "backup.test",
+          tls,
+          ...(tls
+            ? { servername: "backup.test", rejectUnauthorized: true }
+            : {}),
+        }),
+      );
+      for (const [options] of smpp.connect.mock.calls)
+        expect(options).toMatchObject({ tls, lookup: gatewayLookup });
+      second.emit(tls ? "secureConnect" : "connect");
+      await expect(pending).resolves.toMatchObject([
+        { status: "submitted", messageId: "receipt" },
+      ]);
+      expect(second.submit_sm).toHaveBeenCalledOnce();
+      expect(second.destroy).toHaveBeenCalledOnce();
+    },
+  );
 
   it("does not rotate hosts on a rejected bind", async () => {
     const session = smppSession();
