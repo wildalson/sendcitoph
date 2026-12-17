@@ -306,6 +306,7 @@ async function enqueue(
   integration = false,
   appId?: string,
   expectedRate?: number,
+  expectedRecipients?: number,
 ) {
   check(
     user.status === "active" && permitted(user, "sendSms"),
@@ -325,8 +326,17 @@ async function enqueue(
       user.role === "client" || sandboxOnly
         ? managedCampaign(c, w.gateways, sandboxOnly)
         : c;
-  const result = plan(c, w.state, w.gateways, due);
+  // Only the updated composer supplies a reviewed count. An older tab may
+  // have excluded numbers from its price preview. Never add them silently.
+  const directNumbers =
+    expectedRecipients !== undefined && !integration && !flow;
+  const result = plan(c, w.state, w.gateways, due, { directNumbers });
   check(!result.error, result.error);
+  check(
+    expectedRecipients === undefined ||
+      expectedRecipients === result.messages.length,
+    "Recipient count changed. Refresh and review the total before sending.",
+  );
   check(
     result.messages.length === 1 || permitted(user, "sendBulkSms"),
     "Bulk sending disabled",
@@ -372,6 +382,7 @@ async function enqueue(
   const targets = result.messages.map((m) => ({
     number: m.recipient,
     known: m.known,
+    direct: directNumbers && !m.known,
     segments: m.info.segments,
   }));
   await tx.insert(jobs).values({
@@ -819,6 +830,7 @@ router.post("/studio", async (req, res) => {
             false,
             undefined,
             req.body.expectedRate,
+            req.body.expectedRecipients,
           );
           state.drafts = state.drafts.filter((d) => d.id !== c.id);
           break;
@@ -1089,7 +1101,12 @@ async function submit(
 async function dispatch(job: typeof jobs.$inferSelect) {
   const { c, targets, flow, integration, appId } = job.data as {
     c: Campaign;
-    targets: { number: string; known: boolean; segments: number }[];
+    targets: {
+      number: string;
+      known: boolean;
+      direct?: boolean;
+      segments: number;
+    }[];
     flow: string;
     integration?: boolean;
     appId?: string;
@@ -1144,6 +1161,9 @@ async function dispatch(job: typeof jobs.$inferSelect) {
             (g) => g.id === "test" || !g.sender || g.sender === c.sender,
           )
         : w.gateways,
+      new Date(),
+      // Recheck the latest directory, including opt-outs after scheduling.
+      { directNumbers: target.direct === true && !target.known },
     );
     const m = result.messages[0];
     const attemptId = randomUUID();

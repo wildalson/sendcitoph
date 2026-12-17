@@ -219,6 +219,7 @@ export function plan(
   state: State,
   gateways: Gateway[],
   at = new Date(),
+  { directNumbers = false }: { directNumbers?: boolean } = {},
 ) {
   // A preview can use a saved route's coverage and SID, but remains a
   // test job even after the workspace switches to live sending.
@@ -247,7 +248,11 @@ export function plan(
   const messages = [];
   for (const recipient of selected) {
     const record = contacts.get(recipient);
-    if (record ? record.consent !== "Subscribed" : !c.consent) {
+    // Only explicitly supplied numbers can be absent from the directory.
+    // Never infer or write a subscription, or override an existing status.
+    if (
+      record ? record.consent !== "Subscribed" : !directNumbers && !c.consent
+    ) {
       excluded++;
       continue;
     }

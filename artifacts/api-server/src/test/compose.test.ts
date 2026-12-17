@@ -89,6 +89,86 @@ describe("Client compose", () => {
     ]);
     expect(state.timezone).toBe("Asia/Manila");
   });
+  it("accepts typed and imported numbers without creating contacts or recording consent", () => {
+    const live = { ...sandbox, id: "live", protocol: "SMPP" as const };
+    const numbers = recipientRows([["9171234567"], ["+639281234567"]]).map(
+      (row) => row.phone,
+    );
+    const current = managedCampaign(
+      {
+        ...input,
+        gateway: live.id,
+        numbers: [" +639171234567", ...numbers].join(","),
+        consent: false,
+      },
+      [live],
+      false,
+    );
+    const result = plan(current, state, [live], new Date(), {
+      directNumbers: true,
+    });
+    expect(result.error).toBe("");
+    expect(result.messages.map((m) => [m.recipient, m.known])).toEqual([
+      ["+639171234567", false],
+      ["+639281234567", false],
+    ]);
+    expect(current.consent).toBe(false);
+    expect(state.contacts).toHaveLength(0);
+    expect(plan(current, state, [live]).messages).toHaveLength(0);
+    expect(
+      plan({ ...current, numbers: "bad" }, state, [live], new Date(), {
+        directNumbers: true,
+      }).invalid,
+    ).toBe(1);
+  });
+  it.each(["Pending", "Blocked"])(
+    "excludes %s numbers from direct sends and scheduled dispatch",
+    (consent) => {
+      const contact = {
+        phone: "+639171234567",
+        consent,
+        lists: ["alerts"],
+        firstName: "",
+        lastName: "",
+        company: "",
+        city: "",
+        custom1: "",
+        tags: "",
+      };
+      const audience = stateSchema.parse({ contacts: [contact] });
+      const live = { ...sandbox, id: "live" };
+      const campaign = managedCampaign(
+        { ...input, gateway: "live", lists: ["alerts"] },
+        [live],
+        false,
+      );
+      const result = plan(campaign, audience, [live], new Date(), {
+        directNumbers: true,
+      });
+      expect(result.excluded).toBe(1);
+      expect(result.messages.map((m) => m.recipient)).toEqual([
+        "+639281234567",
+      ]);
+      const single = { ...campaign, numbers: "9171234567", lists: [] };
+      expect(
+        plan(single, state, [live], new Date(), { directNumbers: true })
+          .messages,
+      ).toHaveLength(1);
+      expect(
+        plan(single, audience, [live], new Date(), { directNumbers: true })
+          .error,
+      ).toBe("No eligible recipients");
+      expect(
+        plan(
+          { ...single, numbers: "", lists: ["alerts"] },
+          audience,
+          [live],
+          new Date(),
+          { directNumbers: true },
+        ).messages,
+      ).toHaveLength(0);
+    },
+  );
   it("keeps row one, ignores unrelated columns and supports older contact headers", () => {
     expect(
       recipientRows([
@@ -180,6 +260,15 @@ describe("Client compose", () => {
       plan(current, audience, [gateway]).messages[0].routes[0].sender,
     ).toBe("ACME");
     expect(plan(current, state, [gateway]).messages).toEqual([]);
+    expect(
+      plan(current, state, [gateway], new Date(), { directNumbers: true })
+        .error,
+    ).toMatch(/approval/);
+    expect(
+      plan(current, { ...audience, contacts: [] }, [gateway], new Date(), {
+        directNumbers: true,
+      }).messages[0].routes[0].sender,
+    ).toBe("ACME");
   });
   it("shows the applicable admin sender for a simulation and excludes expired IDs", () => {
     const approved = {

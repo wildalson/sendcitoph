@@ -746,6 +746,7 @@ function Compose(p: Props) {
     { ...state, senders: p.assignedSenders },
     p.gateways,
     sendAt,
+    { directNumbers: true },
   );
   const { messages } = result;
   const first = messages[0];
@@ -843,6 +844,7 @@ function Compose(p: Props) {
       await p.act("Queue", {
         data: current,
         expectedRate: p.smsRate,
+        expectedRecipients: messages.length,
         due: due?.toISOString() ?? null,
       })
     )
@@ -1062,10 +1064,10 @@ function Compose(p: Props) {
               )}
             </small>
           </div>
-          {current.gateway !== "test" && (
-            <small>
+          {result.excluded > 0 && (
+            <small role="status">
               {t(
-                "Live SMS is sent to subscribed contacts in your audience.|正式短信仅发送给通讯录中已订阅的联系人。",
+                "Numbers marked Pending or Blocked in Audience are excluded.|通讯录中标为待确认或已屏蔽的号码将被排除。",
               )}
             </small>
           )}
