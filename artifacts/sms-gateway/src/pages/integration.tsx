@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { Copy, Plus, Pencil } from "lucide-react";
+import { BookOpen, Copy, Plus, Pencil } from "lucide-react";
+import { Link } from "wouter";
+import { useText } from "@/pages/login";
 type App = {
   systemId: string;
   owner: number;
@@ -62,6 +64,7 @@ function Applications({ clientId }: { clientId?: number }) {
     [edit, setEdit] = useState<App | null>(null),
     [secret, setSecret] = useState<Secret | null>(null),
     [filter, setFilter] = useState("all");
+  const t = useText();
   const url = "/api/applications";
   const fetchApi = async (path: string, method = "GET", body?: unknown) => {
     const r = await fetch(path, {
@@ -141,19 +144,27 @@ function Applications({ clientId }: { clientId?: number }) {
               : "Administrator-managed"}
           </p>
         </div>
-        {admin && (
-          <button
-            className={button}
-            onClick={() => {
-              setEdit(null);
-              setForm({ ...initial, owner: clientId });
-              setSecret(null);
-            }}
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={admin ? "/admin/api-docs" : "/api-docs"}
+            className="inline-flex items-center gap-2 rounded border bg-card px-3 py-2 text-sm font-medium text-primary hover:bg-accent"
           >
-            <Plus className="inline mr-2" size={15} />
-            Assign HTTP / SMPP
-          </button>
-        )}
+            <BookOpen size={15} /> {t("API documentation|API 文档")}
+          </Link>
+          {admin && (
+            <button
+              className={button}
+              onClick={() => {
+                setEdit(null);
+                setForm({ ...initial, owner: clientId });
+                setSecret(null);
+              }}
+            >
+              <Plus className="inline mr-2" size={15} />
+              Assign HTTP / SMPP
+            </button>
+          )}
+        </div>
       </div>
       {error && (
         <p role="alert" className="text-sm text-red-700">
@@ -436,36 +447,6 @@ function Applications({ clientId }: { clientId?: number }) {
           </tbody>
         </table>
       </div>
-      <details className="bg-card border border-border rounded p-4 text-sm">
-        <summary className="cursor-pointer font-medium">
-          Connection instructions
-        </summary>
-        {(admin ||
-          rows.some(
-            (r) => r.accountType === "HTTP" || r.accountType === "BOTH",
-          )) && (
-          <>
-            <p className="mt-3">
-              HTTP: POST <code>{window.location.origin}/api/v1/messages</code> ·
-              Authorization: Bearer API_KEY.API_SECRET · Idempotency-Key
-              required.
-            </p>
-            <pre className="bg-background p-3 mt-2 overflow-auto text-xs">{`{"to":"+639XXXXXXXXX","text":"Authorized message","consent":true}`}</pre>
-          </>
-        )}
-        {(admin ||
-          rows.some(
-            (r) => r.accountType === "SMPP" || r.accountType === "BOTH",
-          )) && (
-          <p className="mt-3">
-            SMPP 3.4 TLS: use API key as system_id, API secret as password;
-            bind_transceiver for receipts. Use only assigned senders.
-          </p>
-        )}
-        <p className="text-xs text-muted-foreground mt-2">
-          SMS only; Voice is reserved and remains deactivated.
-        </p>
-      </details>
     </div>
   );
 }

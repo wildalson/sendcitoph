@@ -2,6 +2,7 @@ import { ReactNode, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import {
+  BookOpen,
   LayoutDashboard,
   Users,
   MessageSquare,
@@ -27,6 +28,7 @@ const NAV_ITEMS = [
     href: "/admin/applications",
     icon: Radio,
   },
+  { label: "API documentation", href: "/admin/api-docs", icon: BookOpen },
   { label: "Clients", href: "/admin/clients", icon: Users },
   { label: "SMS Logs", href: "/admin/logs", icon: MessageSquare },
   { label: "Reconciliation", href: "/admin/reconciliation", icon: ListChecks },

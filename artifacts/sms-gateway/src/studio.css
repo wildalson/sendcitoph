@@ -572,7 +572,7 @@ summary {
   .studioNav a {
     flex-direction: column;
     gap: 4px;
-    padding: 5px 8px;
+    padding: 6px clamp(3px, calc(8vw - 27px), 8px);
     font-size: 11px;
   }
   .studio .pair {

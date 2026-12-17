@@ -1,5 +1,6 @@
 import { Link, useLocation } from "wouter";
 import {
+  BookOpen,
   PenLine,
   Radio,
   Users,
@@ -71,6 +72,17 @@ export default function StudioNav() {
             {t(title)}
           </Link>
         ))}
+      <Link
+        href="/api-docs"
+        aria-current={location === "/api-docs" ? "page" : undefined}
+        ref={(el) => {
+          if (location === "/api-docs")
+            el?.scrollIntoView({ block: "nearest", inline: "center" });
+        }}
+      >
+        <BookOpen size={15} />
+        {t("API docs|API 文档")}
+      </Link>
     </nav>
   );
 }
