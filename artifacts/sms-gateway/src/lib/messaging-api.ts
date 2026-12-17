@@ -17,6 +17,7 @@ export const statusExample = {
 export const statuses = {
   queued: "Waiting for dispatch.|等待发送。",
   processing: "Submission is in progress.|正在提交。",
+  accepted: "The SMPP gateway accepted the message. This is final and does not confirm handset delivery.|SMPP 网关已受理，提交成功。此为最终状态，未确认终端送达。",
   submitted:
     "The provider accepted the SMS. Awaiting a delivery receipt.|供应商已接收，等待送达回执。",
   delivered: "Delivery confirmed. No additional charge.|已送达，不再扣费。",

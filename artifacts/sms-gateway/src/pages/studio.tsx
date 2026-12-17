@@ -19,6 +19,8 @@ import {
   Layers,
   Wallet,
 } from "lucide-react";
+import { statusText, reasonText } from "@workspace/api-zod/record-text";
+import { useLang } from "@/hooks/useLang";
 import { useAuth } from "@/hooks/useAuth";
 import { ReportTime } from "@/components/ReportTime";
 import { DeliveryNote } from "@/components/DeliveryNote";
@@ -64,6 +66,9 @@ type RecordRow = {
   sender: string;
   gateway: string;
   estimate: string;
+  clientCharge?: string;
+  billedSegments?: number;
+  cost?: string;
   sendResult: string;
   createdAt: string;
   deliveredAt: string | null;
@@ -148,10 +153,17 @@ const gatewayName = (p: Data, id: string) => {
   if (!g || !p.admin || g.id === "test") return g?.name ?? id;
   return g.clientLabel || `Gateway ${g.priority} · ${g.name}`;
 };
-const sum = (rows: RecordRow[]) =>
+const successful = (r: RecordRow) =>
+  r.sendResult === "accepted" || r.sendResult === "delivered";
+const charge = (r: RecordRow) =>
+  Number(
+    r.clientCharge ?? (r.sendResult === "failed" ? 0 : (r.cost ?? r.estimate)),
+  );
+const sum = (rows: RecordRow[]) => rows.reduce((a, r) => a + charge(r), 0);
+const supplierEstimate = (rows: RecordRow[]) =>
   rows.reduce((a, r) => a + Number(r.estimate), 0);
 const segments = (rows: RecordRow[]) =>
-  rows.reduce((a, r) => a + measure(r.content).segments, 0);
+  rows.reduce((a, r) => a + Number(r.billedSegments ?? 0), 0);
 function download(name: string, data: string) {
   const url = URL.createObjectURL(
     new Blob([data], {
@@ -275,9 +287,28 @@ function Table({
   );
 }
 function Badge({ value }: { value: string }) {
+  const { lang } = useLang();
+  const zh: Record<string, string> = {
+    Approved: "已审核",
+    Rejected: "已驳回",
+    Expired: "已过期",
+    Pending: "待审核",
+    Enabled: "已启用",
+    Disabled: "已停用",
+    Scheduled: "待发送",
+    Paused: "已暂停",
+    Sending: "发送中",
+    Completed: "已完成",
+    Cancelled: "已取消",
+    Failed: "失败",
+    Draft: "草稿",
+    Active: "已启用",
+    Inactive: "已停用",
+  };
   return (
     <span className="status" data-status={value.toLowerCase()}>
-      {value}
+      {(lang === "zh" ? zh[value] : undefined) ??
+        statusText(value, lang === "zh")}
     </span>
   );
 }
@@ -769,7 +800,12 @@ function Compose(p: Props) {
   const [c, set] = useState<Campaign>(
     () =>
       draft ?? {
-        ...blank(p.products[0]?.id),
+        ...blank(
+          params.has("workspace")
+            ? (p.products.find((x) => x.id === Number(params.get("workspace")))
+                ?.id ?? 0)
+            : p.products[0]?.id,
+        ),
         body:
           state.templates.find((r) => r.name === params.get("template"))
             ?.body ?? "",
@@ -783,7 +819,7 @@ function Compose(p: Props) {
   const current = managedCampaign(
     {
       ...c,
-      name: c.name.trim() || t("Untitled broadcast|未命名活动"),
+      name: c.name.trim() || t("Untitled broadcast|未命名群发任务"),
       lists: bulk && bulkAllowed ? c.lists : [],
     },
     p.gateways,
@@ -818,7 +854,7 @@ function Compose(p: Props) {
     !approved.some(
       (s) => s.name === chosen.sender && approvedForGateway(s, chosen, today),
     );
-  const fallback = t("Set by aggregator|由聚合商设置");
+  const fallback = t("Generic SID|通用 SID");
   const assigned = unique(
     current.gateway === "test"
       ? approved.map((s) => s.name)
@@ -846,7 +882,7 @@ function Compose(p: Props) {
           t(
             current.gateway === "test"
               ? "Simulation|模拟"
-              : "Aggregator default|聚合商默认",
+              : "Generic SID · Assigned by aggregator|通用 SID · 由聚合商动态分配",
           );
   const carrierCounts = new Map<string, number>();
   for (const { recipient } of messages) {
@@ -918,7 +954,7 @@ function Compose(p: Props) {
         <article className="stack">
           <div className="pair">
             <label>
-              {t("Campaign name|活动名称")}
+              {t("Campaign name|任务名称")}
               <input
                 placeholder={current.name}
                 value={c.name}
@@ -979,7 +1015,7 @@ function Compose(p: Props) {
               </select>
             </label>
             <div>
-              <small>{t("Sender ID (SID)|发送方 ID")}</small>
+              <small>{t("Sender ID (SID)|发送方 ID（SID）")}</small>
               <div
                 className="font-semibold break-words"
                 data-testid="assigned-senders"
@@ -997,7 +1033,7 @@ function Compose(p: Props) {
                   <ShieldCheck size={14} />
                   {t(
                     senderLabel === fallback
-                      ? "Assigned at delivery|发送时分配"
+                      ? "Assigned by aggregator|由聚合商动态分配"
                       : "Admin approved|管理员已批准",
                   )}
                 </small>
@@ -1305,7 +1341,13 @@ function Campaigns(p: Props) {
     "Cancelled|已取消",
   ];
   const notes = new Map<number, string>();
-  for (const { taskId, failReason } of p.records) {
+  const totals = new Map<number, { count: number; cost: number }>();
+  for (const row of p.records) {
+    const { taskId, failReason } = row;
+    const total = totals.get(taskId) ?? { count: 0, cost: 0 };
+    total.count += Number(successful(row));
+    total.cost += charge(row);
+    totals.set(taskId, total);
     if (!failReason) continue;
     const previous = notes.get(taskId);
     notes.set(
@@ -1448,12 +1490,12 @@ function Campaigns(p: Props) {
         <Table
           report="campaigns"
           headers={[
-            "Campaign|活动",
+            "Campaign|群发任务",
             "Send time (PHT)|发送时间 (PHT)",
             "Status|状态",
             "Audience|人数",
-            "Delivered / failed|送达 / 失败",
-            "Estimate|预估",
+            "Success / failed|成功 / 失败",
+            "Cost|费用",
           ]}
           rows={p.history
             .filter(({ task, job }) =>
@@ -1520,11 +1562,11 @@ function Campaigns(p: Props) {
                 )}
               </>,
               task.totalRecipients,
-              task.deliveredCount + " / " + task.failedCount,
+              (totals.get(task.id)?.count ?? 0) + " / " + task.failedCount,
               money(
                 job && ["Scheduled", "Paused"].includes(job.status)
                   ? job.unallocated
-                  : sum(p.records.filter((r) => r.taskId === task.id)),
+                  : (totals.get(task.id)?.cost ?? 0),
               ),
             ])}
         />
@@ -1961,17 +2003,22 @@ function Metrics({ entries }: { entries: [string, ReactNode][] }) {
 function Dashboard(p: Props) {
   const { state, t } = p;
   const [tab, set] = useState(p.reportsAllowed ? 0 : 1);
-  const rows = p.records.filter((r) => r.gateway !== "test");
-  const labels = ["delivered", "submitted", "failed", "unknown"];
+  const rows = p.records.filter(
+    (r) => r.gateway !== "test" && r.sendResult !== "simulated",
+  );
+  const labels = ["accepted", "submitted", "failed", "unknown"];
   const names = [
-    "Delivered|已送达",
+    "Successful sends|提交成功",
     "Pending|待确认",
     "Failed|失败",
     "Unknown|未知",
   ];
   const colors = ["#15803d", "#7c3aed", "#dc2626", "#b45309"];
   const counts = labels.map(
-    (s) => rows.filter((r) => r.sendResult === s).length,
+    (s) =>
+      rows.filter((r) =>
+        s === "accepted" ? successful(r) : r.sendResult === s,
+      ).length,
   );
   const rate = (n: number) =>
     rows.length ? ((n / rows.length) * 100).toFixed(2) + "%" : "—";
@@ -2000,8 +2047,8 @@ function Dashboard(p: Props) {
   const widgets = [
     "Totals|总计",
     "Daily volume|每日发送量",
-    "Delivery outcomes|送达结果",
-    "Recent campaigns|最近活动",
+    "Send outcomes|发送结果",
+    "Recent campaigns|最近群发任务",
   ];
   const visible = (i: number) =>
     tab !== 0 || !state.hidden.includes(widgets[i]);
@@ -2014,10 +2061,10 @@ function Dashboard(p: Props) {
               ? [
                   "Summary|摘要",
                   "Operations|运营",
-                  "Delivery|送达",
-                  "Campaigns|活动",
+                  "Submissions|提交结果",
+                  "Campaigns|群发任务",
                 ]
-              : ["Operations|运营", "Campaigns|活动"]
+              : ["Operations|运营", "Campaigns|群发任务"]
           }
           value={p.reportsAllowed ? tab : tab === 1 ? 0 : 1}
           onChange={(index) =>
@@ -2065,7 +2112,10 @@ function Dashboard(p: Props) {
             tab === 1
               ? [
                   [t("Contacts|联系人"), state.contacts.length],
-                  [t("Campaigns|活动"), p.history.length + state.drafts.length],
+                  [
+                    t("Campaigns|群发任务"),
+                    p.history.length + state.drafts.length,
+                  ],
                   [
                     t("Scheduled|已排期"),
                     p.history.filter((h) => h.job?.status === "Scheduled")
@@ -2079,12 +2129,9 @@ function Dashboard(p: Props) {
                 ]
               : [
                   [t("Live attempts|实际发送尝试"), rows.length],
-                  [t("Delivery rate|送达率"), rate(counts[0])],
+                  [t("Send success rate|提交成功率"), rate(counts[0])],
                   [t("Failure rate|失败率"), rate(counts[2])],
-                  [
-                    t("Estimated account charges|预计账户费用"),
-                    money(sum(rows)),
-                  ],
+                  [t("Net charges|实扣金额"), money(sum(rows))],
                 ]
           }
         />
@@ -2167,10 +2214,10 @@ function Dashboard(p: Props) {
           {p.history.length ? (
             <Table
               headers={[
-                "Campaign|活动",
+                "Campaign|群发任务",
                 "Status|状态",
                 "Recipients|人数",
-                "Delivered|送达",
+                "Successful sends|提交成功",
               ]}
               rows={p.history
                 .slice(0, 5)
@@ -2178,7 +2225,8 @@ function Dashboard(p: Props) {
                   <Link href={"/tasks/" + task.id}>{task.name}</Link>,
                   <Badge value={job?.status || task.status} />,
                   task.totalRecipients,
-                  task.deliveredCount,
+                  p.records.filter((r) => r.taskId === task.id && successful(r))
+                    .length,
                 ])}
             />
           ) : (
@@ -2496,13 +2544,17 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
         />
       </label>
       <label>
-        {t("Sender ID (SID)|发送方 ID")}
+        {t("Sender ID (SID)|发送方 ID（SID）")}
         <select
           name="sid"
           value={choice}
           onChange={(e) => setChoice(e.target.value)}
         >
-          <option value="">{t("Aggregator default|聚合商默认")}</option>
+          <option value="">
+            {t(
+              "Generic SID · Assigned by aggregator|通用 SID · 由聚合商动态分配",
+            )}
+          </option>
           {stale && (
             <option value={gateway.sender} disabled>
               {gateway.sender} · {t("Approval required|需要审批")}
@@ -2642,11 +2694,37 @@ function Connections(p: Props) {
   if (p.admin && !p.client && p.page === "senders") return <SenderReviews />;
   return p.page === "senders" ? (
     <>
+      <h2>{t("Current gateway assignments|当前网关配置")}</h2>
+      <Table
+        headers={[
+          "Gateway|网关",
+          "Sender ID|发送方 ID",
+          "Assignment|分配方式",
+          "Status|网关状态",
+          "",
+        ]}
+        rows={p.gateways
+          .filter((g) => g.id !== "test")
+          .map((g) => [
+            gatewayName(p, g.id),
+            g.sender || t("Generic SID|通用 SID"),
+            g.sender
+              ? t("Fixed SID|固定 SID")
+              : t("Assigned by aggregator|由聚合商动态分配"),
+            <Badge value={g.enabled ? "Enabled" : "Disabled"} />,
+            p.admin && (
+              <button onClick={() => p.edit(<GatewaySID p={p} gateway={g} />)}>
+                {t("Set SID|设置 SID")}
+              </button>
+            ),
+          ])}
+      />
+      <h2>{t("Sender ID approvals|发送方 ID 审核记录")}</h2>
       <div className="line">
         <small>
           {t(
             p.admin
-              ? "Record approvals obtained from your carrier.|记录运营商已确认的审批状态。"
+              ? "Approval alone does not assign a sender. The aggregator may not return the final SID.|审核通过后仍需绑定网关才会使用该 SID。通用 SID 由聚合商动态分配，实际号码或名称可能不会返回。"
               : "Your administrator manages Sender IDs.|发送方由管理员管理。",
           )}
         </small>
@@ -2752,7 +2830,7 @@ function Connections(p: Props) {
               }
               onClick={() => p.edit(<GatewaySID p={p} gateway={g} />)}
             >
-              {g.sender || t("Set SID|设置发送方 ID")}
+              {g.sender || t("Generic SID|通用 SID")}
               {g.sender ? <Pencil size={14} /> : <Plus size={14} />}
             </button>
           ),
@@ -2856,32 +2934,38 @@ function GatewayTotals(p: Props) {
     <Table
       headers={[
         "Gateway|网关",
-        "Attempts|尝试",
-        "Delivered|送达",
+        "Attempts|提交总数",
+        "Successful sends|提交成功",
         "Failed|失败",
-        "Segments|段数",
-        "Estimate|预估",
+        "Billed segments|计费条数",
+        "Net client charges|客户实扣金额",
       ]}
       rows={unique([
         ...p.gateways.map((g) => g.id),
         ...p.records.map((r) => r.gateway),
-      ]).map((id) => {
-        const rows = p.records.filter((r) => r.gateway === id);
-        return [
-          gatewayName(p, id) || "—",
-          rows.length,
-          rows.filter((r) => r.sendResult === "delivered").length,
-          rows.filter((r) => r.sendResult === "failed").length,
-          segments(rows),
-          money(sum(rows)),
-        ];
-      })}
+      ])
+        .filter((id) => id !== "test")
+        .map((id) => {
+          const rows = p.records.filter(
+            (r) => r.gateway === id && r.sendResult !== "simulated",
+          );
+          return [
+            gatewayName(p, id) || p.t("Unassigned|未分配网关"),
+            rows.length,
+            rows.filter(successful).length,
+            rows.filter((r) => r.sendResult === "failed").length,
+            segments(rows),
+            money(sum(rows)),
+          ];
+        })}
     />
   );
 }
 function Usage(p: Props) {
   const { t, state } = p;
-  const rows = p.records.filter((r) => r.gateway !== "test");
+  const rows = p.records.filter(
+    (r) => r.gateway !== "test" && r.sendResult !== "simulated",
+  );
   const options = liveOptions(p);
   function add(invoice: boolean) {
     p.edit(
@@ -2945,19 +3029,20 @@ function Usage(p: Props) {
   }
   return (
     <>
+      <h2>{t("Client usage|客户用量与费用")}</h2>
       <Metrics
         entries={[
-          [t("Live attempts|发送尝试"), rows.length],
-          [t("Segments logged|记录段数"), segments(rows)],
-          [t("Estimate|预估"), money(sum(rows))],
-          [
-            t("Invoiced|账单"),
-            state.invoices.length
-              ? money(state.invoices.reduce((a, i) => a + i.amount, 0))
-              : "—",
-          ],
+          [t("Live attempts|提交总数"), rows.length],
+          [t("Successful sends|提交成功"), rows.filter(successful).length],
+          [t("Billed segments|计费条数"), segments(rows)],
+          [t("Net client charges|客户实扣金额"), money(sum(rows))],
         ]}
       />
+      <small>
+        {t(
+          "Net charges include refunds. SMPP success means gateway acceptance. No handset receipt is requested.|实扣金额已扣除退款。SMPP 网关受理即计为提交成功，不请求终端送达回执。",
+        )}
+      </small>
       <GatewayTotals {...p} />
       {!options.length && (
         <Link href={path("gateways")}>
@@ -2965,7 +3050,7 @@ function Usage(p: Props) {
         </Link>
       )}
       <div className="line">
-        <h2>{t("Destination rates|目的地费率")}</h2>
+        <h2>{t("Supplier rates|供应商结算单价")}</h2>
         <button disabled={!options.length} onClick={() => add(false)}>
           + {t("Rate|费率")}
         </button>
@@ -2982,7 +3067,7 @@ function Usage(p: Props) {
         ])}
       />
       <div className="line">
-        <h2>{t("Monthly reconciliation|月度对账")}</h2>
+        <h2>{t("Supplier invoices|供应商月度对账")}</h2>
         <button disabled={!options.length} onClick={() => add(true)}>
           + {t("Invoice|账单")}
         </button>
@@ -3005,7 +3090,7 @@ function Usage(p: Props) {
           money(i.amount),
           money(
             i.amount -
-              sum(
+              supplierEstimate(
                 rows.filter(
                   (r) =>
                     r.gateway === i.gateway &&
@@ -3027,6 +3112,7 @@ function Usage(p: Props) {
 }
 
 function Reports(p: Props) {
+  const zh = useLang().lang === "zh";
   const { t, state } = p;
   const [snapshot, setSnapshot] = useState<{
     name: string;
@@ -3082,7 +3168,7 @@ function Reports(p: Props) {
     <>
       <div className="line">
         <h2>
-          {snapshot?.name ?? t("Message ledger|短信记录")} · {rows.length}
+          {snapshot?.name ?? t("Message ledger|发送明细")} · {rows.length}
         </h2>
         <div className="row">
           {snapshot ? (
@@ -3119,7 +3205,7 @@ function Reports(p: Props) {
       </div>
       <div className="row filters">
         <input
-          placeholder={t("Phone, campaign or ID|号码、活动或编号")}
+          placeholder={t("Phone, campaign or ID|号码、任务名称或编号")}
           value={filter.query}
           onChange={(e) => update({ query: e.target.value })}
         />
@@ -3129,7 +3215,9 @@ function Reports(p: Props) {
         >
           <option value="">{t("All statuses|所有状态")}</option>
           {unique(source.map((r) => r.sendResult)).map((v) => (
-            <option key={v}>{v}</option>
+            <option key={v} value={v}>
+              {statusText(v, zh)}
+            </option>
           ))}
         </select>
         <select
@@ -3163,16 +3251,16 @@ function Reports(p: Props) {
         report="ledger"
         headers={[
           "Time|时间",
-          "Campaign|活动",
-          "Recipient|联系人",
-          "Route|路由",
-          "Outcome|结果",
-          "Provider ID|供应商编号",
-          "Estimate|预估",
+          "Campaign|群发任务",
+          "Recipient|接收号码",
+          "Route|短信通道",
+          "Outcome|发送状态",
+          p.admin ? "Provider ID|上游消息 ID" : "Message ID|消息 ID",
+          "Net charge|实扣金额",
           "",
         ]}
         rows={rows.map((r) => [
-          <ReportTime value={r.createdAt} zone={state.timezone} />,
+          <ReportTime zh={zh} value={r.createdAt} zone={state.timezone} />,
           r.task,
           r.recipient,
           gatewayName(p, r.gateway),
@@ -3181,18 +3269,19 @@ function Reports(p: Props) {
             <DeliveryNote reason={r.failReason} />
           </>,
           r.messageId,
-          money(Number(r.estimate)),
+          money(charge(r)),
           <button
             onClick={() =>
               p.edit(
                 <div className="stack">
                   <h2>{r.recipient}</h2>
-                  <b>{r.sender}</b>
+                  <b>{r.sender || t("Generic SID|通用 SID")}</b>
                   <p>{r.content}</p>
                   <small>
-                    {measure(r.content).segments} SMS · {r.sendResult}{" "}
+                    {measure(r.content).segments} SMS ·{" "}
+                    {statusText(r.sendResult, zh)}{" "}
                     {r.deliveredAt && date(r.deliveredAt, state.timezone)}{" "}
-                    {r.failReason}
+                    {reasonText(r.failReason, zh)}
                   </small>
                 </div>,
               )

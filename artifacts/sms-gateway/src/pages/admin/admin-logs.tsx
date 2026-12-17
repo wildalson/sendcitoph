@@ -4,11 +4,14 @@ import { useAuth } from "@/hooks/useAuth";
 import { Download, ChevronLeft, ChevronRight } from "lucide-react";
 
 const RESULT_STYLES: Record<string, string> = {
+  accepted: "bg-green-500/10 text-green-700",
   delivered: "bg-green-500/10 text-green-700 border-green-500/20",
   failed: "bg-red-500/10 text-red-700 border-red-500/20",
 };
 
 const RESULT_LABELS: Record<string, string> = {
+  accepted: "Accepted",
+  submitted: "Submitted",
   delivered: "Delivered",
   failed: "Failed",
 };
@@ -72,6 +75,7 @@ export default function AdminLogs() {
         <select value={sendResult} onChange={e => { setSendResult(e.target.value); setPage(1); }}
           className="bg-card border border-border rounded px-2 py-1.5 text-xs text-foreground focus:outline-none focus:border-primary/50">
           <option value="">All Results</option>
+          <option value="accepted">Accepted</option>
           <option value="delivered">Delivered</option>
           <option value="failed">Failed</option>
         </select>
@@ -120,7 +124,7 @@ export default function AdminLogs() {
                     </td>
                     <td data-label="Operator" className="px-3 py-2.5 text-foreground">{r.operator || "Unknown"}</td>
                     <td data-label="Recipient" className="recipient px-3 py-2.5 font-mono text-foreground">{r.recipient}</td>
-                    <td data-label="Sender ID" className="px-3 py-2.5 text-foreground">{r.senderId || "Provider default"}</td>
+                    <td data-label="Sender ID" className="px-3 py-2.5 text-foreground">{r.senderId || "Generic SID"}</td>
                     <td data-label="Content" className="wide px-3 py-2.5 max-w-[180px] text-foreground"><span className="line-clamp-2 leading-relaxed">{r.messageContent || "—"}</span></td>
                     <td data-label="Result" className="px-3 py-2.5">
                       <span className={`px-1.5 py-0.5 rounded border ${RESULT_STYLES[r.sendResult] ?? ""}`}>{RESULT_LABELS[r.sendResult] ?? r.sendResult}</span>

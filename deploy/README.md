@@ -32,6 +32,8 @@ For an existing pilot database with the client self-service migration applied, a
 PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 -f lib/db/b2b-migration.sql
 ```
 
+After the B2B migration, upgrade existing databases with dispatch paused and a verified backup. Run `PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 -f lib/db/smpp-acceptance-migration.sql` with the intended database service. It allows admin-created accounts without email and marks previously acknowledged, prepaid SMPP submissions as `accepted`. It does not change balances or invent handset delivery times. The fresh bootstrap already permits missing email.
+
 Older installations can apply their missing predecessor migrations in order using the same `psql -f` command. The order is `studio-migration.sql`, `a2p-migration.sql`, then `client-self-service-migration.sql`, all under `lib/db/`. Skip migrations already applied. Never apply the empty-database bootstrap to an existing installation. If the fresh bootstrap succeeds but the B2B migration fails, correct the migration issue and apply only `b2b-migration.sql` again.
 
 ### Provision the first administrator
@@ -110,7 +112,7 @@ When the worker gets a termination signal, it closes ingress, stops scheduling j
 
 ## Managed reseller configuration
 
-To use plain SMPP for all current and future outbound aggregator routes, set `SENDCITO_PLAIN_SMPP_ROUTES=all` in the API environment file and restart the API service. Keep this setting when moving servers. It replaces the per-route list. It applies to every primary and backup host, including delivery checks, regardless of the saved TLS flag. Ports stay unchanged. Check that the aggregator accepts plain SMPP on each configured port. Login credentials, phone numbers and message text travel unencrypted. HTTPS and client-facing SMPP keep their TLS settings.
+To use plain SMPP for all current and future outbound aggregator routes, set `SENDCITO_PLAIN_SMPP_ROUTES=all` in the API environment file and restart the API service. Keep this setting when moving servers. It replaces the per-route list. It applies to every primary and backup host, regardless of the saved TLS flag. Ports stay unchanged. Check that the aggregator accepts plain SMPP on each configured port. Login credentials, phone numbers and message text travel unencrypted. HTTPS and client-facing SMPP keep their TLS settings.
 
 In Admin → Clients, open a client and set the SMS rate per segment in Account Details. Choose Configure provider routes and enter comma-separated hosts, primary first. For SMPP supply the aggregator’s port, system ID, password and optional system type. For the HTTP API over HTTPS supply an API key, secret and optional App ID. See the [operator guide](../artifacts/api-server/STUDIO.md#operator-and-client-accounts) for transport safety and failover details. Use the SID column to assign an approved sender and a client-facing gateway name. Leave the SID blank for the aggregator default. Clients can choose an assigned gateway in Compose or keep Automatic routing. Historical records remain available. Use Admin → Client API Provisioning to manage optional client-facing HTTP or TLS SMPP credentials separately. Client API permissions provide read-only connection metadata in the portal.
 
@@ -120,12 +122,12 @@ SendcitoPH branding uses the violet fox monogram in `artifacts/sms-gateway/src/a
 
 ## Prepaid billing and recovery
 
-Use PHP per segment for the client and supplier rates. Use UTC for the API and PostgreSQL session timezone. Reports group business days in Asia/Manila. Confirm a supplier's actual currency, segmentation and billing event before quoting clients. The dashboard shows estimated margin for matched delivered traffic only. Failed or uncertain sends can still appear on a supplier invoice. Enter supplier rates in PHP when configuring routes. Missing rates and legacy account routes are excluded from that estimate.
+Use PHP per segment for the client and supplier rates. Use UTC for the API and PostgreSQL session timezone. Reports group business days in Asia/Manila. Confirm a supplier's actual currency, segmentation and billing event before quoting clients. The dashboard shows estimated margin for matched successful submissions only. Failed or uncertain sends can still appear on a supplier invoice. Enter supplier rates in PHP when configuring routes. Missing rates and legacy account routes are excluded from that estimate.
 
 - Each immediate live send posts one wallet debit for all recipients and segments in the enqueue transaction. Scheduled sends reserve funds until dispatch. The original rate applies even after a price change. Cancellation or interrupted processing returns unused funds. A sandbox job costs zero.
 - Pending and unknown messages stay charged. Confirmed delivery changes only the status. A failed message gets one refund for its original segment cost, recorded as a negative SMS expense and negative segment count. The task ID links the debit and refunds. Admin deductions cannot spend reserved funds. Retry a lost HTTP submission response with the original idempotency key. Never retry an ambiguous supplier response as a new submission.
 - In Admin → Reconciliation, review uncertain attempts immediately and submitted messages still pending after 24 hours. Check the supplier's logs using route, time, recipient and reference. Only settle when the supplier confirms the final outcome. Enter the external reference without credentials or message content. The decision, any refund and the audit event commit together. Existing unfunded legacy messages require separate ledger review.
-- Polling looks back seven days for eligible SMPP submissions and historical provider submissions. Existing HTTPS providers with receipt authentication configured should retry early callbacks that return 503 using the same provider message ID. A conflicting or ambiguous callback receives 409. Investigate it before taking action. Keep old routes available for receipts when changing accounts.
+- Outbound SMPP uses `registered_delivery=0`. A successful `submit_sm_resp` with a provider ID is final (`accepted`). Never poll for an SMPP receipt or infer handset delivery. Only the legacy HTTP integration still polls for up to seven days. Existing HTTPS providers with receipt authentication configured should retry early callbacks that return 503 using the same provider message ID. A conflicting or ambiguous callback receives 409. Investigate it before taking action. Keep old routes available for receipts when changing accounts.
 - Each day, compare upstream invoices with client charges, held credit and unresolved attempts. Investigate unmatched historical charges and old records with no associated ledger entry. The migration links unique historical matches and never charges legacy deliveries again.
 - Rotate any older plaintext credentials in legacy channels before live use. New channel writes are encrypted. Move legacy account-level supplier connections to dedicated provider routes and retire their old credentials only after all pending submissions are settled. Google-only users need an administrator-provisioned password before using settings that require the current password.
 
@@ -134,7 +136,7 @@ Use PHP per segment for the client and supplier rates. Use UTC for the API and P
 Run `pnpm --filter @workspace/api-server run test` for the isolated suite. For concurrent wallet tests, use a new, disposable PostgreSQL database named `sendcitoph_test` with no customer data. Set `DATABASE_URL` to that database only. Never use the production connection for these tests.
 
 ```sh
-psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f lib/db/bootstrap.sql -f lib/db/b2b-migration.sql -f lib/db/b2b-migration.sql
+psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f lib/db/bootstrap.sql -f lib/db/b2b-migration.sql -f lib/db/b2b-migration.sql -f lib/db/smpp-acceptance-migration.sql -f lib/db/smpp-acceptance-migration.sql
 SENDCITO_TEST_DB=1 pnpm --filter @workspace/api-server run test
 ```
 

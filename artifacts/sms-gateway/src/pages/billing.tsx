@@ -1,3 +1,8 @@
+import {
+  workspaceParam,
+  useWorkspaceUsage,
+} from "@/components/WorkspaceContext";
+import { Link } from "wouter";
 import { amountText } from "@/lib/amount";
 import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
@@ -5,12 +10,9 @@ import { useState } from "react";
 import {
   useListBilling,
   getListBillingQueryKey,
-  getGetBillingSummaryQueryKey,
-  useGetBillingSummary,
   useListProducts,
   type BillingRecord,
   type BillingListResponse,
-  type BillingSummary,
 } from "@workspace/api-client-react";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { useLang } from "@/hooks/useLang";
@@ -23,11 +25,6 @@ import {
 interface LedgerEntry extends BillingRecord {
   amountExact?: string;
   balanceAfter?: string | null;
-}
-
-interface ClientBillingSummary extends BillingSummary {
-  totalExpenseExact?: string;
-  totalSimulated?: number;
 }
 
 function entryKind(row: LedgerEntry) {
@@ -51,8 +48,25 @@ function csvText(value: string) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function manilaTime(value: string) {
-  return new Date(value).toLocaleString("en-PH", {
+function billingText(value: string, zh: boolean) {
+  if (!zh) return value;
+  const names = new Map([
+    ["SMS usage charge", "短信发送扣费"],
+    ["Unsent SMS refund", "未发送短信退款"],
+    ["Failed SMS refund", "发送失败退款"],
+    ["Account wallet", "账户余额"],
+    ["Untitled broadcast", "未命名群发任务"],
+  ]);
+  return (
+    names.get(value) ??
+    value.replace(
+      /^Opening balance \(PHP; admin #(\d+)\)$/,
+      "初始余额（菲律宾比索，管理员 #$1）",
+    )
+  );
+}
+function manilaTime(value: string, zh: boolean) {
+  return new Date(value).toLocaleString(zh ? "zh-CN" : "en-PH", {
     timeZone: "Asia/Manila",
     year: "numeric",
     month: "2-digit",
@@ -64,33 +78,54 @@ function manilaTime(value: string) {
   });
 }
 
-function exportToCsv(records: LedgerEntry[]) {
-  const headers = [
-    "ID",
-    "Workspace",
-    "Type",
-    "Task",
-    "Wallet change (PHP)",
-    "Balance after (PHP)",
-    "Billed segments",
-    "Description",
-    "Created (Manila time)",
-  ];
+function exportToCsv(records: LedgerEntry[], zh: boolean) {
+  const headers = zh
+    ? [
+        "编号",
+        "工作区",
+        "类型",
+        "任务",
+        "余额变动（PHP）",
+        "变动后余额（PHP）",
+        "计费条数",
+        "摘要",
+        "交易时间（菲律宾时间）",
+      ]
+    : [
+        "ID",
+        "Workspace",
+        "Type",
+        "Task",
+        "Wallet change (PHP)",
+        "Balance after (PHP)",
+        "Billed segments",
+        "Description",
+        "Created (Manila time)",
+      ];
   const rows = records.map((row) => [
     row.id,
-    csvText(row.productName),
-    entryKind(row),
-    csvText(row.taskName ?? ""),
+    csvText(billingText(row.productName, zh)),
+    zh
+      ? {
+          refund: "短信退款",
+          sms: "短信扣费",
+          deduction: "扣减",
+          recharge: "充值",
+        }[entryKind(row)]
+      : entryKind(row),
+    csvText(billingText(row.taskName ?? "", zh)),
     amountText(walletChange(row)),
     row.balanceAfter == null ? "" : amountText(row.balanceAfter),
     row.messageCount,
-    csvText(row.description ?? ""),
-    csvText(manilaTime(row.createdAt)),
+    csvText(billingText(row.description ?? "", zh)),
+    csvText(manilaTime(row.createdAt, zh)),
   ]);
   const csv = [headers.join(","), ...rows.map((row) => row.join(","))].join(
     "\r\n",
   );
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob([zh ? "\uFEFF" + csv : csv], {
+    type: "text/csv;charset=utf-8;",
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -104,7 +139,9 @@ export default function BillingPage() {
   const zh = lang === "zh";
   const { user } = useAuth();
   const [page, setPage] = useState(1);
-  const [productId, setProductId] = useState<number | undefined>();
+  const [productId, setProductId] = useState<number | undefined>(
+    workspaceParam,
+  );
   const pageSize = 20;
 
   const params = { page, pageSize, productId };
@@ -116,12 +153,7 @@ export default function BillingPage() {
       refetchInterval: 15_000,
     },
   });
-  const { data: summary } = useGetBillingSummary<ClientBillingSummary>({
-    query: {
-      queryKey: getGetBillingSummaryQueryKey(),
-      refetchInterval: 15_000,
-    },
-  });
+  const { data: summary } = useWorkspaceUsage(productId);
   const wallet = useClientSummary();
   const { data: products } = useListProducts();
   const totalPages = data ? Math.ceil(data.total / pageSize) : 1;
@@ -139,7 +171,7 @@ export default function BillingPage() {
         </div>
         {user && can(user, "exportReports") && (
           <button
-            onClick={() => data?.data && exportToCsv(data.data)}
+            onClick={() => data?.data && exportToCsv(data.data, zh)}
             disabled={!data?.data?.length}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-border text-xs text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -149,6 +181,14 @@ export default function BillingPage() {
         )}
       </div>
 
+      {!!productId && (
+        <Link
+          className="text-sm text-primary font-medium"
+          href={"/workspaces/" + productId}
+        >
+          ← {products?.find((p) => p.id === productId)?.name ?? t("workspace")}
+        </Link>
+      )}
       <ClientWallet wallet={wallet.data?.wallet} loading={wallet.isLoading} />
 
       {summary && (
@@ -162,18 +202,18 @@ export default function BillingPage() {
               color: "text-primary",
             },
             {
-              label: zh ? "计费短信分段" : "Billed segments",
+              label: zh ? "计费条数" : "Billed segments",
               value: summary.totalMessages.toLocaleString(),
               color: "text-foreground",
             },
             {
-              label: zh ? "正式发送记录" : "Live records",
+              label: zh ? "提交总数" : "Live records",
               value: summary.totalSent.toLocaleString(),
               color: "text-blue-700",
             },
             {
-              label: t("delivered"),
-              value: summary.totalDelivered.toLocaleString(),
+              label: t("successful"),
+              value: summary.totalSuccessful.toLocaleString(),
               color: "text-green-700",
             },
             {
@@ -212,7 +252,7 @@ export default function BillingPage() {
           <option value="">{t("allWorkspaces")}</option>
           {products?.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.name}
+              {billingText(p.name, zh)}
             </option>
           ))}
         </select>
@@ -236,19 +276,19 @@ export default function BillingPage() {
                   {t("task")}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {zh ? "钱包变动（₱）" : "Wallet change (₱)"}
+                  {zh ? "余额变动（₱）" : "Wallet change (₱)"}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
                   {zh ? "变动后余额（₱）" : "Balance after (₱)"}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {zh ? "计费分段" : "Billed segments"}
+                  {zh ? "计费条数" : "Billed segments"}
                 </th>
                 <th className="text-left px-4 py-3 text-muted-foreground font-medium">
                   {t("description")}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {zh ? "创建时间（马尼拉）" : "Created (Manila)"}
+                  {zh ? "交易时间（菲律宾时间）" : "Created (Manila)"}
                 </th>
               </tr>
             </thead>
@@ -287,7 +327,7 @@ export default function BillingPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">
-                        {b.productName}
+                        {billingText(b.productName, zh)}
                       </span>
                     </td>
                     <td className="px-4 py-2.5">
@@ -310,7 +350,7 @@ export default function BillingPage() {
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-foreground max-w-[120px] truncate">
-                      {b.taskName ?? "—"}
+                      {billingText(b.taskName ?? "—", zh)}
                     </td>
                     <td className="px-4 py-2.5 text-right font-mono text-primary">
                       {formatPhp(walletChange(b))}
@@ -322,10 +362,10 @@ export default function BillingPage() {
                       {b.messageCount.toLocaleString()}
                     </td>
                     <td className="px-4 py-2.5 text-foreground max-w-[200px] truncate">
-                      {b.description}
+                      {billingText(b.description ?? "", zh)}
                     </td>
                     <td className="px-4 py-2.5 text-right text-muted-foreground">
-                      {manilaTime(b.createdAt)}
+                      {manilaTime(b.createdAt, zh)}
                     </td>
                   </tr>
                 ))
@@ -338,7 +378,10 @@ export default function BillingPage() {
           <div className="flex items-center justify-between px-4 py-3 border-t border-border">
             <span className="text-xs text-muted-foreground">
               {(page - 1) * pageSize + 1}–
-              {Math.min(page * pageSize, data.total)} of {data.total}
+              {Math.min(page * pageSize, data.total)}
+              {zh ? " / 共 " : " of "}
+              {data.total}
+              {zh ? " 条" : ""}
             </span>
             <div className="flex items-center gap-1">
               <button

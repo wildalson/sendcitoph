@@ -31,6 +31,7 @@ router.get("/dashboard/summary", async (req, res) => {
       .select({
         todaySent: sql<string>`count(*) filter (where ${today} and ${liveRecord})`,
         monthSent: sql<string>`count(*) filter (where ${liveRecord})`,
+        todaySuccessful: sql<number>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} in ('accepted','delivered'))::integer`,
         todayDelivered: sql<string>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} = 'delivered')`,
         todayFailed: sql<string>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} = 'failed')`,
         todaySimulated: sql<string>`count(*) filter (where ${today} and ${messageRecordsTable.sendResult} = 'simulated')`,
@@ -70,10 +71,13 @@ router.get("/dashboard/summary", async (req, res) => {
     todaySent,
     monthSent: Number(stats.monthSent),
     todayDelivered,
+    todaySuccessful: Number(stats.todaySuccessful),
     todayFailed: Number(stats.todayFailed),
     todaySimulated: Number(stats.todaySimulated),
     successRate:
-      todaySent > 0 ? Math.round((todayDelivered / todaySent) * 1000) / 10 : 0,
+      todaySent > 0
+        ? Math.round((stats.todaySuccessful / todaySent) * 1000) / 10
+        : 0,
     productBalances: productBalances.map((p) => ({
       ...p,
       balance: Number(p.balance),

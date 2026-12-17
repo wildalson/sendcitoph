@@ -361,7 +361,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [submitted, delivered, failed, unknown, simulated]
+            enum: [accepted, submitted, delivered, failed, unknown, simulated]
         - name: productId
           in: query
           schema:
@@ -540,6 +540,8 @@ components:
           type: integer
         monthSent:
           type: integer
+        todaySuccessful:
+          type: number
         todayDelivered:
           type: integer
         todayFailed:
@@ -558,7 +560,7 @@ components:
               balance:
                 type: number
             required: [productId, productName, balance]
-      required: [balance, todaySent, monthSent, todayDelivered, todayFailed, successRate, productBalances]
+      required: [balance, todaySent, monthSent, todaySuccessful, todayDelivered, todayFailed, successRate, productBalances]
 
     TrafficPoint:
       type: object
@@ -684,6 +686,8 @@ components:
           type: integer
         sentCount:
           type: integer
+        successfulCount:
+          type: number
         deliveredCount:
           type: integer
         failedCount:
@@ -697,7 +701,7 @@ components:
         createdAt:
           type: string
           format: date-time
-      required: [id, name, productId, productName, messageContent, senderId, status, totalRecipients, sentCount, deliveredCount, failedCount, cost, createdAt]
+      required: [id, name, productId, productName, messageContent, senderId, status, totalRecipients, sentCount, successfulCount, deliveredCount, failedCount, cost, createdAt]
 
     TaskDetail:
       allOf:
@@ -769,7 +773,7 @@ components:
           type: string
         sendResult:
           type: string
-          enum: [submitted, delivered, failed, unknown, simulated]
+          enum: [accepted, submitted, delivered, failed, unknown, simulated]
         failReason:
           type: string
           nullable: true
@@ -809,6 +813,10 @@ components:
       properties:
         totalSent:
           type: integer
+        totalSuccessful:
+          type: number
+        successRate:
+          type: number
         totalDelivered:
           type: integer
         totalFailed:
@@ -819,7 +827,7 @@ components:
           type: number
         avgLatencyMs:
           type: integer
-      required: [totalSent, totalDelivered, totalFailed, deliveryRate, totalCost, avgLatencyMs]
+      required: [totalSent, totalSuccessful, successRate, totalDelivered, totalFailed, deliveryRate, totalCost, avgLatencyMs]
 
     BillingRecord:
       type: object
@@ -876,10 +884,14 @@ components:
           type: integer
         totalSent:
           type: integer
+        totalSuccessful:
+          type: number
+        successRate:
+          type: number
         totalDelivered:
           type: integer
         totalFailed:
           type: integer
         deliveryRate:
           type: number
-      required: [totalExpense, totalMessages, totalSent, totalDelivered, totalFailed, deliveryRate]
+      required: [totalExpense, totalMessages, totalSent, totalSuccessful, successRate, totalDelivered, totalFailed, deliveryRate]

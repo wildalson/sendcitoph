@@ -43,7 +43,7 @@ function formatUser(user: typeof usersTable.$inferSelect) {
   return {
     id: user.id,
     username: user.username,
-    email: user.email,
+    email: user.email ?? "",
     phone: user.phone,
     companyName: user.companyName,
     role: user.role,

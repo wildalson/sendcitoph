@@ -17,7 +17,6 @@ const DEFAULT_PERMS = {
 
 interface ClientForm {
   username: string;
-  email: string;
   password: string;
   phone: string;
   companyName: string;
@@ -28,7 +27,6 @@ interface ClientForm {
 
 const EMPTY_FORM: ClientForm = {
   username: "",
-  email: "",
   password: "",
   phone: "",
   companyName: "",
@@ -73,8 +71,8 @@ export default function AdminClients() {
   }, [token]);
 
   async function handleCreate() {
-    if (!form.username || !form.email || !form.password) {
-      setFormError("Username, email and password are required");
+    if (!form.username || !form.password) {
+      setFormError("Username and password are required");
       return;
     }
     setSaving(true);
@@ -141,7 +139,7 @@ export default function AdminClients() {
     (c) =>
       c.username.toLowerCase().includes(search.toLowerCase()) ||
       (c.companyName ?? "").toLowerCase().includes(search.toLowerCase()) ||
-      c.email.toLowerCase().includes(search.toLowerCase()),
+      (c.email ?? "").toLowerCase().includes(search.toLowerCase()),
   );
 
   const PERM_LABELS: Record<string, string> = {
@@ -257,7 +255,7 @@ export default function AdminClients() {
                       {c.companyName ?? "—"}
                     </td>
                     <td className="px-4 py-2.5 text-muted-foreground">
-                      {c.email}
+                      {c.email || "—"}
                     </td>
                     <td className="px-4 py-2.5">
                       <span
@@ -360,14 +358,13 @@ export default function AdminClients() {
                 <div className="grid grid-cols-2 gap-3">
                   {[
                     { label: "Username *", key: "username", type: "text" },
-                    { label: "Email *", key: "email", type: "email" },
                     { label: "Password *", key: "password", type: "password" },
                     { label: "Phone", key: "phone", type: "text" },
                     { label: "Company Name", key: "companyName", type: "text" },
                   ].map(({ label, key, type }) => (
                     <div
                       key={key}
-                      className={key === "companyName" ? "col-span-2" : ""}
+                      className="min-w-0"
                     >
                       <label className="block text-xs font-medium text-muted-foreground mb-1">
                         {label}

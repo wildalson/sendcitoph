@@ -30,6 +30,7 @@ function smppSession() {
     bind_transceiver: vi.fn(),
     submit_sm: vi.fn(),
     query_sm: vi.fn(),
+    unbind: vi.fn((_p, done) => done({ command_status: 0 })),
     destroy: vi.fn(),
   });
 }
@@ -103,6 +104,10 @@ describe("upstream SMPP", () => {
         status: "submitted",
         messageId: "ref",
       });
+      expect(send.submit_sm.mock.calls[0][0].registered_delivery).toBe(0);
+      expect(send.query_sm).not.toHaveBeenCalled();
+      expect(send.unbind).toHaveBeenCalledOnce();
+      expect(send.destroy).toHaveBeenCalledOnce();
       const reports = queryMessagesOverSmpp(config, [
         { messageId: "ref", senderId: "Example" },
       ]);

@@ -39,6 +39,10 @@ import {
   verifyHost,
 } from "../lib/provider-route";
 import { plainSmppForAll } from "../lib/gateway-network";
+import {
+  cost as clientCharge,
+  billed as billedSegments,
+} from "../lib/record-charges";
 import { deliveryReason } from "../lib/delivery-reason";
 import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
@@ -140,6 +144,8 @@ async function ledger(tx: Tx, w: Workspace) {
     .select({
       record: messageRecordsTable,
       prepaid: prepaidRecord,
+      clientCharge,
+      billedSegments,
       publicId: a2pRequests.id,
       task: tasksTable.name,
       body: tasksTable.messageContent,
@@ -158,7 +164,19 @@ async function ledger(tx: Tx, w: Workspace) {
     )
     .orderBy(desc(messageRecordsTable.id));
   return rows.map(
-    ({ record, prepaid, publicId, task, body, sender, detail }) => ({
+    ({
+      record,
+      prepaid,
+      publicId,
+      task,
+      body,
+      sender,
+      detail,
+      clientCharge,
+      billedSegments,
+    }) => ({
+      clientCharge,
+      billedSegments,
       prepaid,
       publicId,
       ...record,
@@ -177,8 +195,8 @@ function clientRecord(row: any) {
   return {
     ...row,
     messageId: row.publicId ?? row.attemptId ?? "record-" + row.id,
-    estimate: row.cost,
-    cost: row.prepaid || row.sendResult === "delivered" ? row.cost : "0",
+    estimate: row.clientCharge,
+    cost: row.clientCharge,
   };
 }
 router.get("/studio", async (req, res) => {
@@ -1106,7 +1124,7 @@ async function submit(
       result.messageId &&
       result.messageId.length <= 255
     )
-      return { route, ...result };
+      return { route, ...result, status: "accepted" as const };
     if (result?.status !== "failed")
       throw Error("Confirm outcome with provider");
     lastFailure = result.error ?? "The gateway did not accept the SMS.";
@@ -1210,8 +1228,12 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       });
       return rec;
     });
-    let resultStatus: "unknown" | "submitted" | "failed" | "simulated" =
-      "unknown";
+    let resultStatus:
+      | "unknown"
+      | "accepted"
+      | "submitted"
+      | "failed"
+      | "simulated" = "unknown";
     let attempted = false;
     let messageId: string = attemptId,
       reason: string | null = null;
@@ -1318,7 +1340,10 @@ async function dispatch(job: typeof jobs.$inferSelect) {
           sendResult: resultStatus,
           inFlight: false,
           failReason: reason,
-          finishedAt: resultStatus === "simulated" ? new Date() : null,
+          finishedAt:
+            resultStatus === "simulated" || resultStatus === "accepted"
+              ? new Date()
+              : null,
         })
         .where(eq(messageRecordsTable.id, record.id));
     }

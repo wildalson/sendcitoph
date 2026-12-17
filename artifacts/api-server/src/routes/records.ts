@@ -1,10 +1,10 @@
+import { statusText, reasonText } from "@workspace/api-zod/record-text";
 import { can } from "@workspace/api-zod/permissions";
 import { Router } from "express";
 import {
   db,
   a2pAccounts,
   a2pRequests,
-  billingRecordsTable,
   messageRecordsTable,
   details,
   tasksTable,
@@ -14,16 +14,8 @@ import { eq, and, gte, lte, lt, desc, sql } from "drizzle-orm";
 import { ListRecordsQueryParams } from "@workspace/api-zod";
 import { detectPhilippineOperator, PREFIX_OPERATOR } from "../lib/ph-operators";
 import { deliveryReason } from "../lib/delivery-reason";
-import { prepaidRecord } from "../lib/delivery-charging";
+import { cost, billed } from "../lib/record-charges";
 const router = Router();
-
-// New debits cover the entire send. Each recipient carries its exact share,
-// zeroed on refund. Older entries are linked to individual delivery receipts.
-const cost = sql<string>`case when ${prepaidRecord} then ${messageRecordsTable.cost}
-  else coalesce((select b.amount from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0) end`;
-const billed = sql<number>`case when ${prepaidRecord} then
-  case when ${messageRecordsTable.cost}>0 then ${messageRecordsTable.segments} else 0 end
-  else coalesce((select b.message_count from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0) end`;
 
 // Enterprise records: one filtered query definition for list, totals, and CSV.
 router.get("/records/management", async (req, res) => {
@@ -80,6 +72,14 @@ router.get("/records/management", async (req, res) => {
     const conditions = [];
     if (user.role !== "admin")
       conditions.push(eq(productsTable.userId, user.id));
+    if (q.productId !== undefined) {
+      const product = Number(value("productId"));
+      if (!Number.isInteger(product) || product <= 0 || product > 2147483647) {
+        res.status(400).json({ error: "Invalid workspace" });
+        return;
+      }
+      conditions.push(eq(productsTable.id, product));
+    }
     const start = date("start"),
       end = date("end");
     if (start && end && start > end) {
@@ -143,7 +143,7 @@ router.get("/records/management", async (req, res) => {
 
     // Aggregate with original expressions (explicit aliases for subqueries).
     const totals = await db.execute(
-      sql`select count(*)::integer as total, count(*) filter (where send_result <> 'simulated')::integer as sent, count(*) filter (where send_result='delivered')::integer as successful,count(*) filter (where send_result='failed')::integer as failed,coalesce(sum(actual_cost),0) as cost,coalesce(sum(billed_number),0) as billed from (select ${messageRecordsTable.sendResult} as send_result,${cost} as actual_cost,${billed} as billed_number from ${messageRecordsTable} inner join ${productsTable} on ${messageRecordsTable.productId}=${productsTable.id} inner join ${tasksTable} on ${messageRecordsTable.taskId}=${tasksTable.id} left join ${details} on ${details.record}=${messageRecordsTable.id} left join ${a2pRequests} on ${a2pRequests.task}=${messageRecordsTable.taskId} left join ${a2pAccounts} on ${a2pAccounts.systemId}=${a2pRequests.appId} ${where ? sql`where ${where}` : sql``}) filtered`,
+      sql`select count(*)::integer as total, count(*) filter (where send_result <> 'simulated')::integer as sent, count(*) filter (where send_result in ('accepted','delivered'))::integer as successful,count(*) filter (where send_result='failed')::integer as failed,coalesce(sum(actual_cost),0) as cost,coalesce(sum(billed_number),0) as billed from (select ${messageRecordsTable.sendResult} as send_result,${cost} as actual_cost,${billed} as billed_number from ${messageRecordsTable} inner join ${productsTable} on ${messageRecordsTable.productId}=${productsTable.id} inner join ${tasksTable} on ${messageRecordsTable.taskId}=${tasksTable.id} left join ${details} on ${details.record}=${messageRecordsTable.id} left join ${a2pRequests} on ${a2pRequests.task}=${messageRecordsTable.taskId} left join ${a2pAccounts} on ${a2pAccounts.systemId}=${a2pRequests.appId} ${where ? sql`where ${where}` : sql``}) filtered`,
     );
     const t = totals.rows[0] ?? {};
     const total = Number(t.total ?? 0),
@@ -191,25 +191,49 @@ router.get("/records/management", async (req, res) => {
       failReason: deliveryReason(r.record),
     }));
     if (exportCsv) {
-      const headers = [
-        "App name",
-        "Message type",
-        "Operator",
-        "Recipient",
-        "Result",
-        `Cost (${currency})`,
-        "Created time",
-        "Sending time",
-        "SMS/MMS content",
-        "Sender ID",
-        "Message ID",
-        "Billed number",
-        "Status",
-        "Finishing time",
-        "Failure reason",
-      ];
+      const zh = value("lang") === "zh";
+      const headers = zh
+        ? [
+            "应用名称",
+            "消息类型",
+            "运营商",
+            "接收号码",
+            "提交结果",
+            "实扣金额（" + currency + "）",
+            "创建时间",
+            "提交时间",
+            "短信内容",
+            "发送方 ID",
+            "消息 ID",
+            "计费条数",
+            "状态",
+            "完成时间",
+            "失败原因",
+          ]
+        : [
+            "App name",
+            "Message type",
+            "Operator",
+            "Recipient",
+            "Result",
+            `Cost (${currency})`,
+            "Created time",
+            "Sending time",
+            "SMS/MMS content",
+            "Sender ID",
+            "Message ID",
+            "Billed number",
+            "Status",
+            "Finishing time",
+            "Failure reason",
+          ];
       const cell = (x: unknown) => {
-        let s = x instanceof Date ? x.toISOString() : String(x ?? "");
+        let s =
+          x instanceof Date
+            ? zh
+              ? x.toLocaleString("sv-SE", { timeZone: "Asia/Manila" })
+              : x.toISOString()
+            : String(x ?? "");
         if (typeof x === "string" && /^(?:[\t\r\n]|\s*[=+@-])/.test(s))
           s = "'" + s;
         return '"' + s.replace(/"/g, '""') + '"';
@@ -220,30 +244,31 @@ router.get("/records/management", async (req, res) => {
         'attachment; filename="message-records.csv"',
       );
       res.send(
-        [
-          headers.map(cell).join(","),
-          ...rows.map((r) =>
-            [
-              r.appName,
-              r.messageType,
-              r.operator,
-              r.recipient,
-              r.result,
-              r.cost.toFixed(2),
-              r.createdTime,
-              r.sendingTime,
-              r.content,
-              r.senderId,
-              r.messageId,
-              r.billedNumber,
-              r.status,
-              r.finishingTime,
-              r.failReason,
-            ]
-              .map(cell)
-              .join(","),
-          ),
-        ].join("\n"),
+        (zh ? "\uFEFF" : "") +
+          [
+            headers.map(cell).join(","),
+            ...rows.map((r) =>
+              [
+                zh && r.appName === "Unknown" ? "未知" : r.appName,
+                zh && r.messageType === "SMS" ? "短信" : r.messageType,
+                zh && r.operator === "Unknown" ? "未知" : r.operator,
+                r.recipient,
+                zh ? statusText(r.result, true) : r.result,
+                r.cost.toFixed(2),
+                r.createdTime,
+                r.sendingTime,
+                r.content,
+                r.senderId || (zh ? "通用 SID" : "Generic SID"),
+                r.messageId,
+                r.billedNumber,
+                zh ? statusText(r.status, true) : r.status,
+                r.finishingTime,
+                reasonText(r.failReason, zh),
+              ]
+                .map(cell)
+                .join(","),
+            ),
+          ].join("\n"),
       );
       return;
     }
@@ -307,7 +332,7 @@ router.get("/records", async (req, res) => {
     conditions.push(eq(messageRecordsTable.sendResult, params.sendResult));
   } else {
     conditions.push(
-      sql`${messageRecordsTable.sendResult} in ('delivered', 'failed', 'unknown', 'simulated')`,
+      sql`${messageRecordsTable.sendResult} in ('accepted','submitted','delivered','failed','unknown','simulated')`,
     );
   }
   if (params.productId) {
@@ -365,7 +390,7 @@ router.get("/records", async (req, res) => {
       taskId: r.record.taskId,
       taskName: r.taskName ?? "",
       messageContent: r.messageContent ?? "",
-      senderId: r.senderId || "Default sender",
+      senderId: r.senderId || "Generic SID",
       productId: r.record.productId,
       productName: r.productName ?? "",
       operator: detectPhilippineOperator(r.record.recipient),
@@ -393,6 +418,7 @@ router.get("/records/stats", async (req, res) => {
   const [stats] = await db
     .select({
       sent: sql<number>`count(*)::integer`,
+      totalSuccessful: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} in ('accepted','delivered'))::integer`,
       delivered: sql<number>`count(*) filter(where ${messageRecordsTable.sendResult}='delivered')::integer`,
       failed: sql<number>`count(*) filter(where ${messageRecordsTable.sendResult}='failed')::integer`,
       amount: sql<string>`coalesce(sum(${cost}),0)`,
@@ -419,6 +445,10 @@ router.get("/records/stats", async (req, res) => {
   res.json({
     totalSent,
     totalDelivered,
+    totalSuccessful: Number(stats.totalSuccessful),
+    successRate: totalSent
+      ? Math.round((stats.totalSuccessful / totalSent) * 10000) / 100
+      : 0,
     totalFailed,
     deliveryRate:
       totalSent > 0 ? Math.round((totalDelivered / totalSent) * 1000) / 10 : 0,

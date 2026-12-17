@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./studio": "./src/studio.ts",
+    "./record-text": "./src/record-text.ts",
     "./permissions": "./src/permissions.ts"
   },
   "dependencies": {

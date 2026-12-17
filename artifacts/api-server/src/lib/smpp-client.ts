@@ -64,6 +64,7 @@ interface SmppSession extends EventEmitter {
   bind_transceiver: SmppCommand;
   submit_sm: SmppCommand;
   query_sm: SmppCommand;
+  unbind: SmppCommand;
   destroy(): void;
 }
 
@@ -270,7 +271,7 @@ async function submitSm(
           destination_addr: input.recipient,
           dest_addr_ton: 1,
           dest_addr_npi: 1,
-          registered_delivery: 1,
+          registered_delivery: 0,
           short_message: input.content,
           data_coding: info.encoding === "GSM-7" ? 1 : 8,
         },
@@ -374,6 +375,27 @@ async function querySm(
   };
 }
 
+// Wait briefly for the SMSC to release the bind. Cleanup cannot reverse a
+// successful submit_sm_resp or cause a second submission.
+async function releaseBind(session: SmppSession) {
+  try {
+    await waitForSession<SmppResponse>(
+      session,
+      (resolve, reject) => {
+        session.unbind({}, resolve, undefined, () =>
+          reject(Error("Unbind failed")),
+        );
+      },
+      1000,
+      "unbind",
+    );
+  } catch {
+    // A closed connection or missing unbind_resp is safe to discard.
+  } finally {
+    session.destroy();
+  }
+}
+
 export async function sendMessagesOverSmpp(
   credentials: SmppCredentials,
   messages: SubmitMessageInput[],
@@ -409,7 +431,7 @@ export async function sendMessagesOverSmpp(
         : "Could not connect to the SMS gateway.";
     return messages.map(({ recipient }) => failed(recipient, reason));
   } finally {
-    session?.destroy();
+    if (session) await releaseBind(session);
   }
 }
 

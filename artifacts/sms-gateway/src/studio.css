@@ -491,6 +491,7 @@ summary {
     [data-status="approved"],
     [data-status="subscribed"],
     [data-status="enabled"],
+    [data-status="accepted"],
     [data-status="delivered"],
     [data-status="completed"]
   ) {

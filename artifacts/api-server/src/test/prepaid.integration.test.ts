@@ -412,6 +412,47 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       });
     });
 
+    it("keeps the original charge after SMPP acceptance without a delivery receipt", async () => {
+      const f = await createFixture("1", 1);
+      await pay(f);
+      const id = await paidAttempt(f, 1);
+      await db
+        .update(tables.messageRecordsTable)
+        .set({
+          messageId: randomUUID(),
+          sendResult: "accepted",
+          finishedAt: new Date(),
+        })
+        .where(eq(tables.messageRecordsTable.id, id));
+      await charging.refreshTaskCounters([f.task]);
+      expect(await settle(id, { outcome: "delivered" })).toBe("conflict");
+      expect(await settle(id, { outcome: "failed" })).toBe("conflict");
+      const state = await snapshot(f);
+      expect(state.wallet).toEqual({
+        balance: "0.876543",
+        reserved: "0.000000",
+      });
+      expect(state.ledger.map((b) => b.amount)).toEqual([rate]);
+      expect(state.messages[0]).toMatchObject({
+        sendResult: "accepted",
+        cost: rate,
+        deliveredAt: null,
+      });
+      expect(state.task).toMatchObject({
+        sentCount: 1,
+        deliveredCount: 0,
+        failedCount: 0,
+        cost: rate,
+      });
+      const { cost, billed } = await import("../lib/record-charges");
+      const [row] = await db
+        .select({ cost, billed })
+        .from(tables.messageRecordsTable)
+        .where(eq(tables.messageRecordsTable.id, id));
+      expect(row.cost).toBe(rate);
+      expect(Number(row.billed)).toBe(1);
+    });
+
     it("returns cancelled credit exactly once before or after posting", async () => {
       for (const posted of [false, true]) {
         const f = await createFixture("1", 2);

@@ -49,6 +49,7 @@ export interface DashboardSummary {
   balance: number;
   todaySent: number;
   monthSent: number;
+  todaySuccessful: number;
   todayDelivered: number;
   todayFailed: number;
   successRate: number;
@@ -185,6 +186,7 @@ export interface Task {
   status: TaskStatus;
   totalRecipients: number;
   sentCount: number;
+  successfulCount: number;
   deliveredCount: number;
   failedCount: number;
   cost: number;
@@ -217,6 +219,7 @@ export type MessageRecordSendResult =
   (typeof MessageRecordSendResult)[keyof typeof MessageRecordSendResult];
 
 export const MessageRecordSendResult = {
+  accepted: "accepted",
   submitted: "submitted",
   unknown: "unknown",
   simulated: "simulated",
@@ -252,6 +255,8 @@ export interface RecordListResponse {
 
 export interface RecordStats {
   totalSent: number;
+  totalSuccessful: number;
+  successRate: number;
   totalDelivered: number;
   totalFailed: number;
   deliveryRate: number;
@@ -292,6 +297,8 @@ export interface BillingSummary {
   totalExpense: number;
   totalMessages: number;
   totalSent: number;
+  totalSuccessful: number;
+  successRate: number;
   totalDelivered: number;
   totalFailed: number;
   deliveryRate: number;
@@ -329,6 +336,7 @@ export type ListRecordsSendResult =
   (typeof ListRecordsSendResult)[keyof typeof ListRecordsSendResult];
 
 export const ListRecordsSendResult = {
+  accepted: "accepted",
   submitted: "submitted",
   unknown: "unknown",
   simulated: "simulated",

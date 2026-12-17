@@ -17,15 +17,15 @@ import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
 import { useText } from "@/pages/login";
 export const sections = [
-  ["compose", "Compose|写短信", PenLine],
-  ["campaigns", "Campaigns|活动", ListChecks],
+  ["compose", "Compose|发送短信", PenLine],
+  ["campaigns", "Campaigns|群发任务", ListChecks],
   ["contacts", "Audience|联系人", Users],
   ["templates", "Templates|模板", Files],
   ["flows", "Automation|自动化", Workflow],
   ["gateways", "Gateways|网关", Radio],
-  ["senders", "Sender IDs|发送方", BadgeCheck],
-  ["reports", "Reports|报告", ChartNoAxesCombined],
-  ["usage", "Usage|用量", Wallet],
+  ["senders", "Sender IDs|发送方 ID", BadgeCheck],
+  ["reports", "Reports|发送报表", ChartNoAxesCombined],
+  ["usage", "Usage|用量与费用", Wallet],
   ["backups", "Backups|备份", Archive],
   ["checks", "Readiness|就绪检查", ShieldCheck],
   ["settings", "Settings|设置", Settings],
@@ -56,7 +56,18 @@ export default function StudioNav() {
   return (
     <nav className="studioNav">
       {sections
-        .filter(([id]) => ["compose", "campaigns", "contacts", "reports", "settings"].includes(id) && user && visibleToClient(id, user))
+        .filter(
+          ([id]) =>
+            [
+              "compose",
+              "campaigns",
+              "contacts",
+              "reports",
+              "settings",
+            ].includes(id) &&
+            user &&
+            visibleToClient(id, user),
+        )
         .map(([id, title, Icon]) => (
           <Link
             key={id}

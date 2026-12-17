@@ -145,7 +145,7 @@ function HttpGuide({ status }: { status: boolean }) {
                 "Set MESSAGE_ID to the messageId returned by POST. Use the same HTTP application and token format. Poll with increasing delays until the outcome is known.|将 POST 返回的 messageId 设为 MESSAGE_ID。使用同一 HTTP 应用和相同的令牌格式，逐步延长查询间隔，直到结果确定。",
               )}
             </p>
-            <h3 className={subhead}>{t("Delivery states|送达状态")}</h3>
+            <h3 className={subhead}>{t("Message status|发送状态")}</h3>
             <Fields
               rows={Object.entries(statuses).map(([key, label]) => [
                 key,
@@ -229,7 +229,7 @@ function HttpGuide({ status }: { status: boolean }) {
                 "The recipient can be null before dispatch. deliveredAt stays null until confirmed delivery. HTTP delivery callbacks are unavailable. If the status is unknown, keep the message ID and contact your administrator.|发送前 recipient 可能为 null，确认送达前 deliveredAt 为 null。暂不支持 HTTP 回调。状态未知时，请保存消息 ID 并联系管理员。",
               )
             : t(
-                "HTTP 202 confirms acceptance. Save messageId to check delivery. If the response is lost, repeat the identical request with the same key. A replay returns HTTP 200 and duplicate set to true, with no new send or charge.|HTTP 202 表示请求已受理。保存 messageId 以查询送达状态。若未收到响应，请使用原幂等键和相同内容重试。重复请求返回 HTTP 200 和 duplicate 为 true，不会重复发送或扣费。",
+                "HTTP 202 confirms queueing. Save messageId to check the submission result. If the response is lost, repeat the identical request with the same key. A replay returns HTTP 200 and duplicate set to true, with no new send or charge.|HTTP 202 表示请求已入队。请保存 messageId 以查询实际提交结果。若未收到响应，请使用原幂等键和相同内容重试。重复请求返回 HTTP 200 和 duplicate 为 true，不会重复发送或扣费。",
               )}
         </div>
         <p className={textStyle}>
@@ -304,7 +304,7 @@ function SmppGuide({ port }: { port: string | null | undefined }) {
 destination_addr = "639XXXXXXXXX"
 data_coding = 0
 short_message = "Your order is ready for pickup."
-registered_delivery = 1`}
+registered_delivery = 0`}
         />
         <p className={textStyle}>
           {t(
@@ -314,12 +314,12 @@ registered_delivery = 1`}
         <h3 className="font-semibold">{t("Delivery receipts|送达回执")}</h3>
         <p className={textStyle}>
           {t(
-            "Set registered_delivery to 0 for none, 1 for all final receipts or 2 for failures only. A transmitter must use 0. Save the message_id from submit_sm_resp for query_sm.|registered_delivery 为 0 表示无需回执，1 为全部最终回执，2 为仅失败回执。单发模式必须使用 0。保存 submit_sm_resp 的 message_id 用于 query_sm。",
+            "Use registered_delivery = 0. Outbound SMPP routes do not request handset receipts. Save message_id from submit_sm_resp and use query_sm to check submission. State 6 means the aggregator accepted the SMS.|建议设置 registered_delivery = 0。上游 SMPP 通道不请求送达回执。请保存 submit_sm_resp 返回的 message_id，使用 query_sm 查询提交结果。状态码 6 表示聚合商已受理。",
           )}
         </p>
         <p className={textStyle}>
           {t(
-            "Acknowledge deliver_sm with deliver_sm_resp within 15 seconds. Deduplicate by receipted_message_id. State 1 is pending, 2 delivered, 5 failed and 7 unknown.|请在 15 秒内用 deliver_sm_resp 确认 deliver_sm，按 receipted_message_id 去重。状态 1 为处理中，2 已送达，5 失败，7 未知。",
+            "On routes supporting receipts, acknowledge deliver_sm with deliver_sm_resp within 15 seconds. Deduplicate by receipted_message_id. State 1 is pending, 2 delivered, 5 failed and 7 unknown.|对于支持回执的通道，请在 15 秒内用 deliver_sm_resp 确认 deliver_sm，按 receipted_message_id 去重。状态 1 为处理中，2 已送达，5 失败，7 未知。",
           )}
         </p>
         <div className={note}>

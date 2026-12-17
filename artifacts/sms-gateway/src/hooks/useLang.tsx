@@ -34,7 +34,7 @@ const T: Translations = {
   create: { en: "Create", zh: "创建" },
   delete: { en: "Delete", zh: "删除" },
   search: { en: "Search", zh: "搜索" },
-  exportCsv: { en: "Export CSV", zh: "导出CSV" },
+  exportCsv: { en: "Export CSV", zh: "导出 CSV" },
   id: { en: "ID", zh: "编号" },
   status: { en: "Status", zh: "状态" },
   created: { en: "Created", zh: "创建时间" },
@@ -50,6 +50,8 @@ const T: Translations = {
   completed: { en: "Completed", zh: "已完成" },
   failed: { en: "Failed", zh: "失败" },
   delivered: { en: "Delivered", zh: "已送达" },
+  successful: { en: "Successful sends", zh: "提交成功" },
+  todaySuccessful: { en: "Successful sends today", zh: "今日提交成功" },
 
   // Dashboard
   welcomeBack: { en: "Welcome back", zh: "欢迎回来" },
@@ -58,7 +60,7 @@ const T: Translations = {
   monthSent: { en: "Month Sent", zh: "本月发送" },
   todayDelivered: { en: "Today Delivered", zh: "今日送达" },
   todayFailed: { en: "Today Failed", zh: "今日失败" },
-  successRate: { en: "Success Rate", zh: "成功率" },
+  successRate: { en: "Success Rate", zh: "提交成功率" },
   smsTrafficMonth: { en: "SMS Traffic (This Month)", zh: "短信流量（本月）" },
   workspaceList: { en: "Workspace", zh: "工作区" },
   balanceSummary: { en: "Balance Summary", zh: "余额汇总" },
@@ -78,7 +80,7 @@ const T: Translations = {
   allStatuses: { en: "All Statuses", zh: "全部状态" },
   taskName: { en: "Task Name", zh: "任务名称" },
   total: { en: "Total", zh: "总计" },
-  sent: { en: "Sent", zh: "已发送" },
+  sent: { en: "Sent", zh: "提交总数" },
   costPhp: { en: "Cost (₱)", zh: "费用 (₱)" },
   noTasks: { en: "No tasks found.", zh: "暂无任务。" },
   createOne: { en: "Create one", zh: "立即创建" },
@@ -87,19 +89,19 @@ const T: Translations = {
   sendRecords: { en: "Send Records", zh: "发送记录" },
   sendRecordsSub: {
     en: "Detailed delivery records for all messages",
-    zh: "所有消息的详细投递记录",
+    zh: "查看短信提交结果和计费明细",
   },
   totalSent: { en: "Total Sent", zh: "总发送量" },
-  deliveryRate: { en: "Delivery Rate", zh: "投递率" },
+  deliveryRate: { en: "Delivery Rate", zh: "送达率" },
   totalCost: { en: "Total Cost", zh: "总费用" },
   avgLatency: { en: "Avg Latency", zh: "平均延迟" },
   sendResult: { en: "Send Result", zh: "发送结果" },
-  recipient: { en: "Recipient", zh: "收件人" },
-  senderId: { en: "Sender ID", zh: "发送方ID" },
+  recipient: { en: "Recipient", zh: "接收号码" },
+  senderId: { en: "Sender ID", zh: "发送方 ID" },
   operator: { en: "Operator", zh: "运营商" },
   smsContent: { en: "SMS Content", zh: "短信内容" },
   reason: { en: "Reason", zh: "原因" },
-  deliveryTime: { en: "Delivery Time", zh: "投递时间" },
+  deliveryTime: { en: "Delivery Time", zh: "送达时间" },
   latency: { en: "Latency", zh: "延迟" },
   noRecords: { en: "No records found", zh: "暂无记录" },
 
@@ -121,22 +123,22 @@ const T: Translations = {
 
   // Statistics
   statisticsSub: {
-    en: "Delivery performance and traffic analytics",
-    zh: "投递性能与流量分析",
+    en: "Submission results and SMS traffic",
+    zh: "短信提交结果与发送量分析",
   },
   dailyVolume: {
     en: "Daily SMS Volume (This Month)",
     zh: "每日短信量（本月）",
   },
-  trafficByProduct: { en: "Traffic by Product", zh: "按产品流量" },
-  deliveryFunnel: { en: "Delivery Funnel", zh: "投递漏斗" },
+  trafficByProduct: { en: "Traffic by workspace", zh: "按工作区统计" },
+  deliveryFunnel: { en: "Send outcomes", zh: "发送结果分布" },
   noTrafficChart: { en: "No traffic data", zh: "暂无流量数据" },
 
   // Workspaces
   workspaces: { en: "Workspaces", zh: "工作区列表" },
   workspacesSub: {
-    en: "Manage your SMS sending workspaces",
-    zh: "管理您的短信发送工作区",
+    en: "Organize SMS by project and track each project’s usage and charges.",
+    zh: "按项目管理短信任务，分别查看发送记录、用量和费用。",
   },
   newWorkspace: { en: "New Workspace", zh: "新建工作区" },
   workspaceName: { en: "Workspace Name", zh: "工作区名称" },
@@ -151,7 +153,7 @@ const T: Translations = {
   // Create Task
   createTaskSub: {
     en: "Compose and send an SMS campaign to Philippine numbers.",
-    zh: "编写并发送短信群发至菲律宾号码。",
+    zh: "编辑短信并群发至菲律宾手机号码。",
   },
   taskDetails: { en: "Task Details", zh: "任务详情" },
   smsRecipients: { en: "SMS Recipients", zh: "短信收件人" },
@@ -171,7 +173,7 @@ const T: Translations = {
   messagePreview: { en: "Message Preview", zh: "消息预览" },
   routeBreakdown: { en: "Route Breakdown", zh: "路由分布" },
   operatorDetect: { en: "Operator Detection", zh: "运营商识别" },
-  senderIdOptional: { en: "Sender ID (optional)", zh: "发送方ID（可选）" },
+  senderIdOptional: { en: "Sender ID (optional)", zh: "发送方 ID（可选）" },
   selectWorkspace: { en: "Select workspace", zh: "选择工作区" },
   leaveBlank: { en: "Leave blank to use default", zh: "留空使用默认" },
 };

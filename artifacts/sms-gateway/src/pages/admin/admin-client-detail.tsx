@@ -18,11 +18,14 @@ const PERM_LABELS: Record<string, string> = {
 };
 
 const RESULT_STYLES: Record<string, string> = {
+  accepted: "bg-green-500/10 text-green-700",
   delivered: "bg-green-500/10 text-green-700",
   failed: "bg-red-500/10 text-red-700",
 };
 
 const RESULT_LABELS: Record<string, string> = {
+  accepted: "Accepted",
+  submitted: "Submitted",
   delivered: "Delivered",
   failed: "Failed",
 };
@@ -69,7 +72,7 @@ export default function AdminClientDetail() {
       },
       body: JSON.stringify({
         username: client.username,
-        email: client.email,
+        email: client.email || undefined,
         phone: client.phone,
         companyName: client.companyName,
         smsRate: client.smsRate,
@@ -145,7 +148,7 @@ export default function AdminClientDetail() {
             {client.username}
           </h1>
           <p className="text-xs text-muted-foreground">
-            {client.companyName ?? "No company"} · {client.email}
+            {client.companyName ?? "No company"}{client.email && " · " + client.email}
           </p>
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
@@ -352,7 +355,7 @@ export default function AdminClientDetail() {
                       {r.recipient}
                     </td>
                     <td className="px-4 py-2 text-foreground">
-                      {r.senderId || "Provider default"}
+                      {r.senderId || "Generic SID"}
                     </td>
                     <td className="px-4 py-2 max-w-[180px] text-foreground">
                       <span className="line-clamp-1">

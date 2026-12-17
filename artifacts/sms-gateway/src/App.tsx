@@ -199,6 +199,7 @@ function Router() {
         path="/overview"
         component={() => <ProtectedRoute component={DashboardPage} />}
       />
+      <Route path="/workspaces/:id" component={() => <ProtectedRoute component={WorkspacesPage} />} />
       <Route
         path="/workspaces"
         component={() => <ProtectedRoute component={WorkspacesPage} />}

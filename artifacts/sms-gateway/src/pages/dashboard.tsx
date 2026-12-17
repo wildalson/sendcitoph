@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang } from "@/hooks/useLang";
 import {
@@ -71,8 +72,8 @@ export default function DashboardPage() {
       bg: "bg-purple-400/10",
     },
     {
-      label: t("todayDelivered"),
-      value: summary?.todayDelivered,
+      label: t("todaySuccessful"),
+      value: summary?.todaySuccessful,
       icon: CheckCircle,
       color: "text-green-700",
       bg: "bg-green-400/10",
@@ -86,7 +87,9 @@ export default function DashboardPage() {
     },
     {
       label: zh ? "今日投递率" : "Delivery rate today",
-      value: summary?.todaySent ? `${summary.successRate.toFixed(2)}%` : undefined,
+      value: summary?.todaySent
+        ? `${summary.successRate.toFixed(2)}%`
+        : undefined,
       icon: Activity,
       color: "text-amber-700",
       bg: "bg-amber-400/10",
@@ -212,7 +215,11 @@ export default function DashboardPage() {
           {workspaces.length > 0 ? (
             <div className="space-y-3">
               {workspaces.map((p, i) => (
-                <div key={p.id} className="flex items-center gap-3">
+                <Link
+                  key={p.id}
+                  href={"/workspaces/" + p.id}
+                  className="flex items-center gap-3 rounded p-1 hover:bg-primary/5 hover:text-primary"
+                >
                   <div
                     className="w-8 h-8 rounded flex items-center justify-center text-xs font-bold"
                     style={{
@@ -227,10 +234,10 @@ export default function DashboardPage() {
                       {p.name}
                     </p>
                     <p className="text-xs text-muted-foreground font-mono">
-                      spid: {p.spid}
+                      ID · {p.id}
                     </p>
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           ) : (

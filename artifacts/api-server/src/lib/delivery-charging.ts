@@ -187,7 +187,7 @@ type Resolution = {
   rejectedBeforeAcceptance?: boolean;
 };
 
-// This is the sole terminal transition for real traffic. Record, wallet, ledger,
+// This settles rejections, receipts and manual reviews. Record, wallet, ledger,
 // counters and manual evidence either all commit or all roll back together.
 export async function settleRecord(tx: Tx, id: number, update: Resolution) {
   const [row] = await tx
@@ -198,6 +198,7 @@ export async function settleRecord(tx: Tx, id: number, update: Resolution) {
     .for("update", { of: records });
   if (!row || !row.owner) return "missing";
   const rec = row.record;
+  if (rec.sendResult === "accepted") return "conflict";
   if (rec.sendResult === "delivered" || rec.sendResult === "failed")
     return rec.sendResult === update.outcome ? "duplicate" : "conflict";
   if (update.rejectedBeforeAcceptance) {

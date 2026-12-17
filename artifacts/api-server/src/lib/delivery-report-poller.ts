@@ -10,8 +10,6 @@ import { and, eq, gte, lte, inArray, sql } from "drizzle-orm";
 import { open } from "./vault";
 import { gatewaySchema } from "@workspace/api-zod/studio";
 import { logger } from "./logger";
-import { verifyHost } from "./provider-route";
-import { queryMessagesOverSmpp } from "./smpp-client";
 import { fetchLaafficReports } from "./laaffic-reports";
 import { settleRecord } from "./delivery-charging";
 
@@ -30,7 +28,6 @@ export async function pollDeliveryReports() {
       .select({
         record: messageRecordsTable,
         gateway: details.gateway,
-        sender: details.sender,
         connection: connections,
         owner: usersTable.id,
         appId: usersTable.httpApiKey,
@@ -51,7 +48,7 @@ export async function pollDeliveryReports() {
           gte(messageRecordsTable.createdAt, lookback),
           eq(messageRecordsTable.inFlight, false),
           lte(messageRecordsTable.nextPollAt, new Date()),
-          sql`(coalesce(${details.gateway},'account')='account' or ${connections.data}->>'protocol' in ('SMPP','Laaffic'))`,
+          sql`(coalesce(${details.gateway},'account')='account' or ${connections.data}->>'protocol' = 'Laaffic')`,
           // A provider ID reused on one route cannot safely identify a recipient.
           sql`not exists (select 1 from message_records other join products op on op.id=other.product_id
             left join dispatch_details od on od.record=other.id
@@ -80,9 +77,8 @@ export async function pollDeliveryReports() {
         row.gateway !== "account" &&
         (!row.connection ||
           row.connection.owner !== row.owner ||
-          !["Laaffic", "SMPP"].includes(
-            gatewaySchema.safeParse(row.connection.data).data?.protocol ?? "",
-          ))
+          gatewaySchema.safeParse(row.connection.data).data?.protocol !==
+            "Laaffic")
       )
         continue;
       const key = `${row.owner}:${row.gateway ?? "account"}`;
@@ -96,7 +92,7 @@ export async function pollDeliveryReports() {
         group.slice(i * 50, (i + 1) * 50),
       ),
     );
-    // Keep different routes moving without opening concurrent binds to one SMSC.
+    // Only the legacy HTTP service still uses receipt polling.
     for (const group of batches) {
       const first = group[0];
       let reports;
@@ -105,34 +101,11 @@ export async function pollDeliveryReports() {
         const appId = first.connection ? secret?.app : first.appId;
         const apiKey = first.connection ? secret?.key : first.apiKey;
         const apiSecret = first.connection ? secret?.password : first.apiSecret;
-        const gateway = first.connection
-          ? gatewaySchema.parse(first.connection.data)
-          : null;
-        if (gateway?.protocol === "SMPP") {
-          if (!apiKey || !apiSecret) continue;
-          verifyHost(gateway);
-          reports = await queryMessagesOverSmpp(
-            {
-              host: gateway.host,
-              port: gateway.port,
-              systemId: apiKey,
-              id: gateway.id,
-              smppTls: gateway.smppTls,
-              password: apiSecret,
-              appId,
-            },
-            group.map((r) => ({
-              messageId: r.record.messageId,
-              senderId: r.sender ?? "",
-            })),
-          );
-        } else {
-          if (!appId || !apiKey || !apiSecret) continue;
-          reports = await fetchLaafficReports(
-            { appId, apiKey, apiSecret },
-            group.map((r) => r.record.messageId),
-          );
-        }
+        if (!appId || !apiKey || !apiSecret) continue;
+        reports = await fetchLaafficReports(
+          { appId, apiKey, apiSecret },
+          group.map((r) => r.record.messageId),
+        );
       } catch {
         logger.warn(
           { gateway: first.gateway ?? "account", owner: first.owner },

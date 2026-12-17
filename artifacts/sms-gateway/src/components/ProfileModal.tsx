@@ -207,7 +207,7 @@ export default function ProfileModal({ onClose }: Props) {
                   <p className="text-xs text-muted-foreground">Current Email</p>
                   <p className="text-sm font-medium text-foreground">{user?.email}</p>
                 </div>
-                {user?.emailVerified ? (
+                {!user?.email ? <span>—</span> : user.emailVerified ? (
                   <span className="flex items-center gap-1 text-xs text-green-700 bg-green-500/10 border border-green-500/20 px-2 py-1 rounded">
                     <CheckCircle className="w-3 h-3" /> Verified
                   </span>
@@ -218,7 +218,7 @@ export default function ProfileModal({ onClose }: Props) {
                 )}
               </div>
 
-              {!user?.emailVerified && (
+              {user?.email && !user.emailVerified && (
                 <div className="p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 space-y-2">
                   <p className="text-xs font-medium text-amber-700">Verify your email address</p>
                   {!emailOtpSent ? (

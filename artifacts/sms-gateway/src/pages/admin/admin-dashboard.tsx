@@ -19,9 +19,9 @@ interface AdminStats {
   totalBalance: number;
   totalSent: number;
   totalSimulated: number;
-  totalDelivered: number;
+  totalSuccessful: number;
   totalFailed: number;
-  deliveryRate: number;
+  successRate: number;
   totalRevenue: number;
   profitability: {
     included: number;
@@ -110,8 +110,8 @@ export default function AdminDashboard() {
           bg: "bg-blue-400/10",
         },
         {
-          label: "Delivered",
-          value: stats.totalDelivered.toLocaleString(),
+          label: "Successful sends",
+          value: stats.totalSuccessful.toLocaleString(),
           icon: CheckCircle,
           color: "text-green-700",
           bg: "bg-green-400/10",
@@ -124,8 +124,8 @@ export default function AdminDashboard() {
           bg: "bg-destructive/10",
         },
         {
-          label: "Delivery Rate",
-          value: `${stats.deliveryRate}%`,
+          label: "Send success rate",
+          value: `${stats.successRate}%`,
           icon: Activity,
           color: "text-primary",
           bg: "bg-primary/10",
@@ -198,10 +198,10 @@ export default function AdminDashboard() {
               id="delivery-margin"
               className="text-sm font-semibold text-foreground"
             >
-              Estimated gross margin on delivered SMS (PHP)
+              Estimated gross margin on successful sends (PHP)
             </h2>
             <p className="text-xs text-muted-foreground mt-1">
-              {margin.included.toLocaleString()} comparable client deliveries ·{" "}
+              {margin.included.toLocaleString()} comparable client sends ·{" "}
               {margin.excluded.toLocaleString()} excluded due to missing or
               unreliable cost data or charges
             </p>
@@ -235,7 +235,7 @@ export default function AdminDashboard() {
           {margin.losses > 0 && (
             <p className="text-sm font-medium text-destructive">
               Supplier cost exceeded the client charge on{" "}
-              {margin.losses.toLocaleString()} matched deliveries.
+              {margin.losses.toLocaleString()} matched sends.
             </p>
           )}
           <p className="text-xs text-muted-foreground">

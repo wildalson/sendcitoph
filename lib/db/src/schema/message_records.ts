@@ -25,7 +25,7 @@ export const messageRecordsTable = pgTable(
       .references(() => productsTable.id),
     recipient: text("recipient").notNull(),
     sendResult: text("send_result", {
-      enum: ["submitted", "delivered", "failed", "simulated", "unknown"],
+      enum: ["accepted", "submitted", "delivered", "failed", "simulated", "unknown"],
     })
       .notNull()
       .default("submitted"),

@@ -38,7 +38,7 @@ function formatClient(c: any) {
   return {
     id: c.id,
     username: c.username,
-    email: c.email,
+    email: c.email ?? "",
     phone: c.phone,
     companyName: c.companyName,
     role: c.role,
@@ -101,6 +101,7 @@ router.get("/admin/stats", async (req, res) => {
     .select({
       totalSent: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} <> 'simulated')`,
       totalSimulated: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'simulated')`,
+      totalSuccessful: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} in ('accepted','delivered'))::integer`,
       totalDelivered: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'delivered')`,
       totalFailed: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} = 'failed')`,
     })
@@ -138,7 +139,7 @@ router.get("/admin/stats", async (req, res) => {
           and ${billingRecordsTable.amount} > 0
         left join ${details}
           on ${details.record} = ${messageRecordsTable.id}
-        where ${messageRecordsTable.sendResult} = 'delivered'
+        where ${messageRecordsTable.sendResult} in ('accepted','delivered')
       ), matched as (
         select *, charged is not null and coalesce(supplier_estimate, 0) > 0 as comparable
         from delivered
@@ -161,6 +162,10 @@ router.get("/admin/stats", async (req, res) => {
     totalSent,
     totalSimulated: Number(msgStats.totalSimulated),
     totalDelivered,
+    totalSuccessful: Number(msgStats.totalSuccessful),
+    successRate: totalSent
+      ? Math.round((msgStats.totalSuccessful / totalSent) * 10000) / 100
+      : 0,
     totalFailed,
     deliveryRate:
       totalSent > 0 ? Math.round((totalDelivered / totalSent) * 1000) / 10 : 0,
@@ -223,9 +228,9 @@ router.post("/admin/clients", async (req, res) => {
     smppPassword,
     httpApiKey,
   } = req.body;
-  if (!username || !email || !validNewPassword(password)) {
+  if (!username || !validNewPassword(password)) {
     res.status(400).json({
-      error: "Username, email and password (10–72 UTF-8 bytes) are required",
+      error: "Username and password (10–72 UTF-8 bytes) are required",
     });
     return;
   }
@@ -250,11 +255,15 @@ router.post("/admin/clients", async (req, res) => {
   if (
     typeof username !== "string" ||
     !/^[a-zA-Z0-9_.-]{3,40}$/.test(username) ||
-    typeof email !== "string" ||
-    email.length > 254 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+    (email != null &&
+      email !== "" &&
+      (typeof email !== "string" ||
+        email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))
   ) {
-    res.status(400).json({ error: "Enter a valid username and email" });
+    res
+      .status(400)
+      .json({ error: "Check the username and any optional email address" });
     return;
   }
   if (
@@ -271,7 +280,7 @@ router.post("/admin/clients", async (req, res) => {
       .insert(usersTable)
       .values({
         username,
-        email: email.toLowerCase(),
+        email: email ? email.toLowerCase() : null,
         password: encoded,
         phone: phone || null,
         companyName: companyName || null,
@@ -346,11 +355,12 @@ router.get("/admin/clients/:id", async (req, res) => {
   const records = await db
     .select({
       record: messageRecordsTable,
-      senderId: tasksTable.senderId,
-      messageContent: tasksTable.messageContent,
+      senderId: sql<string>`coalesce(${details.sender},${tasksTable.senderId})`,
+      messageContent: sql<string>`coalesce(${details.content},${tasksTable.messageContent})`,
     })
     .from(messageRecordsTable)
     .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
+    .leftJoin(details, eq(details.record, messageRecordsTable.id))
     .where(
       clientProductIds.length > 0
         ? inArray(messageRecordsTable.productId, clientProductIds)
@@ -371,7 +381,7 @@ router.get("/admin/clients/:id", async (req, res) => {
     records: records.map((r) => ({
       id: r.record.id,
       recipient: r.record.recipient,
-      senderId: r.senderId || "",
+      senderId: r.senderId || "Generic SID",
       messageContent: r.messageContent || "",
       sendResult: r.record.sendResult,
       cost: Number(r.record.cost),
@@ -803,8 +813,8 @@ router.get("/admin/records", async (req, res) => {
     .select({
       record: messageRecordsTable,
       taskName: tasksTable.name,
-      messageContent: tasksTable.messageContent,
-      senderId: tasksTable.senderId,
+      messageContent: sql<string>`coalesce(${details.content},${tasksTable.messageContent})`,
+      senderId: sql<string>`coalesce(${details.sender},${tasksTable.senderId})`,
       productName: productsTable.name,
       clientId: usersTable.id,
       clientName: usersTable.username,
@@ -812,6 +822,7 @@ router.get("/admin/records", async (req, res) => {
     })
     .from(messageRecordsTable)
     .leftJoin(tasksTable, eq(messageRecordsTable.taskId, tasksTable.id))
+    .leftJoin(details, eq(details.record, messageRecordsTable.id))
     .leftJoin(
       productsTable,
       eq(messageRecordsTable.productId, productsTable.id),
@@ -835,7 +846,7 @@ router.get("/admin/records", async (req, res) => {
       clientCompany: r.clientCompany ?? "",
       taskName: r.taskName ?? "—",
       messageContent: r.messageContent ?? "",
-      senderId: r.senderId || "Aggregator default",
+      senderId: r.senderId || "Generic SID",
       productName: r.productName ?? "",
       operator: detectPhilippineOperator(r.record.recipient),
       recipient: r.record.recipient,

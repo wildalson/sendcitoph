@@ -1,3 +1,4 @@
+import { workspaceParam } from "@/components/WorkspaceContext";
 import { useState } from "react";
 import { Link } from "wouter";
 import {
@@ -28,7 +29,9 @@ export default function TasksPage() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [statusFilter, setStatusFilter] = useState<string>("");
-  const [productFilter, setProductFilter] = useState<number | undefined>();
+  const [productFilter, setProductFilter] = useState<number | undefined>(
+    workspaceParam,
+  );
   const pageSize = 20;
 
   const qc = useQueryClient();
@@ -54,7 +57,8 @@ export default function TasksPage() {
   const deleteMut = useDeleteTask();
 
   async function handleDelete(id: number) {
-    if (!confirm("Delete this task?")) return;
+    if (!confirm(lang === "zh" ? "确定删除该任务吗？" : "Delete this task?"))
+      return;
     setError("");
     try {
       await deleteMut.mutateAsync({ id });
@@ -68,6 +72,16 @@ export default function TasksPage() {
 
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-4">
+      {!!productFilter && (
+        <Link
+          className="text-sm text-primary font-medium"
+          href={"/workspaces/" + productFilter}
+        >
+          ←{" "}
+          {products?.find((p) => p.id === productFilter)?.name ??
+            t("workspace")}
+        </Link>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-lg font-bold text-foreground">{t("smsTasks")}</h1>
@@ -76,7 +90,13 @@ export default function TasksPage() {
           </p>
         </div>
         {canSend && (
-          <Link href="/tasks/new">
+          <Link
+            href={
+              productFilter
+                ? "/tasks/new?workspace=" + productFilter
+                : "/tasks/new"
+            }
+          >
             <span className="inline-flex items-center gap-1.5 bg-primary text-primary-foreground text-xs font-semibold px-3 py-2 rounded hover:bg-primary/90 transition-colors cursor-pointer">
               <Plus className="w-3.5 h-3.5" />
               {t("createTask")}
@@ -88,7 +108,7 @@ export default function TasksPage() {
         <p role="alert">
           {error}{" "}
           <Link className="text-primary" href="/studio/campaigns">
-            {lang === "en" ? "Go to Campaigns" : "转到活动"}
+            {lang === "en" ? "Go to Campaigns" : "前往群发任务"}
           </Link>
         </p>
       )}
@@ -123,11 +143,13 @@ export default function TasksPage() {
           className="bg-card border border-border rounded px-2 py-1.5 text-xs text-foreground focus:outline-none focus:border-primary/50"
         >
           <option value="">{t("allWorkspaces")}</option>
-          {products?.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
+          {products
+            ?.filter((p) => p.name.trim().toLowerCase() !== "account wallet")
+            .map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
         </select>
       </div>
 
@@ -156,7 +178,7 @@ export default function TasksPage() {
                   {t("sent")}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
-                  {t("delivered")}
+                  {t("successful")}
                 </th>
                 <th className="text-right px-4 py-3 text-muted-foreground font-medium">
                   {t("failed")}
@@ -191,7 +213,13 @@ export default function TasksPage() {
                   >
                     {t("noTasks")}{" "}
                     {canSend && (
-                      <Link href="/tasks/new">
+                      <Link
+                        href={
+                          productFilter
+                            ? "/tasks/new?workspace=" + productFilter
+                            : "/tasks/new"
+                        }
+                      >
                         <span className="text-primary cursor-pointer">
                           {t("createOne")}
                         </span>
@@ -209,9 +237,14 @@ export default function TasksPage() {
                       {task.id}
                     </td>
                     <td className="px-4 py-3 font-medium text-foreground max-w-[200px] truncate">
-                      {task.name}
+                      {lang === "zh" && task.name === "Untitled broadcast"
+                        ? "未命名群发任务"
+                        : task.name}
                       {task.status === "pending" && task.scheduledAt && (
-                        <Link href="/studio/campaigns" className="block whitespace-normal text-xs font-medium text-primary">
+                        <Link
+                          href="/studio/campaigns"
+                          className="block whitespace-normal text-xs font-medium text-primary"
+                        >
                           {displaySendTime(new Date(task.scheduledAt))}
                         </Link>
                       )}
@@ -239,7 +272,7 @@ export default function TasksPage() {
                       {task.sentCount.toLocaleString()}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-green-700">
-                      {task.deliveredCount.toLocaleString()}
+                      {task.successfulCount.toLocaleString()}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-destructive">
                       {task.failedCount.toLocaleString()}
@@ -248,17 +281,27 @@ export default function TasksPage() {
                       ₱{task.cost.toFixed(2)}
                     </td>
                     <td className="px-4 py-3 text-right text-muted-foreground">
-                      {new Date(task.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila",
-                        month: "2-digit",
-                        day: "2-digit",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        hour12: false,
-                      })}
+                      {new Date(task.createdAt).toLocaleString(
+                        lang === "zh" ? "zh-CN" : "en-PH",
+                        {
+                          timeZone: "Asia/Manila",
+                          month: "2-digit",
+                          day: "2-digit",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        },
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-center gap-1">
-                        <Link href={`/tasks/${task.id}`}>
+                        <Link
+                          href={
+                            "/tasks/" +
+                            task.id +
+                            (productFilter ? "?workspace=" + productFilter : "")
+                          }
+                        >
                           <span className="p-1.5 rounded hover:bg-muted/60 text-muted-foreground hover:text-foreground transition-colors cursor-pointer inline-block">
                             <Eye className="w-3.5 h-3.5" />
                           </span>
@@ -285,7 +328,10 @@ export default function TasksPage() {
           <div className="flex items-center justify-between px-4 py-3 border-t border-border">
             <span className="text-xs text-muted-foreground">
               {(page - 1) * pageSize + 1}–
-              {Math.min(page * pageSize, data.total)} of {data.total}
+              {Math.min(page * pageSize, data.total)}
+              {lang === "zh" ? " / 共 " : " of "}
+              {data.total}
+              {lang === "zh" ? " 条" : ""}
             </span>
             <div className="flex items-center gap-1">
               <button

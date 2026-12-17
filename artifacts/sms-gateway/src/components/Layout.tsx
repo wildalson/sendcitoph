@@ -75,7 +75,9 @@ export default function Layout({ children }: { children: ReactNode }) {
             const Icon = item.icon;
             const active =
               location === item.href ||
-              (item.href !== "/" && location !== "/tasks/new" && location.startsWith(item.href));
+              (item.href !== "/" &&
+                location !== "/tasks/new" &&
+                location.startsWith(item.href));
             return (
               <Link key={item.href} href={item.href}>
                 <span
@@ -112,7 +114,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 
           {/* Verification badges */}
           <div className="hidden xl:flex items-center gap-1.5">
-            {user?.emailVerified ? (
+            {!user?.email ? null : user.emailVerified ? (
               <span
                 className="flex items-center gap-1 text-xs text-green-700"
                 title="Email verified"
@@ -156,7 +158,9 @@ export default function Layout({ children }: { children: ReactNode }) {
               <div className="w-7 h-7 rounded-full bg-primary/20 border border-primary/30 flex items-center justify-center">
                 <User className="w-3.5 h-3.5 text-primary" />
               </div>
-              <span className="hidden 2xl:block max-w-28 truncate">{user?.username}</span>
+              <span className="hidden 2xl:block max-w-28 truncate">
+                {user?.username}
+              </span>
               <ChevronDown className="hidden sm:block w-3 h-3" />
             </button>
             {userMenuOpen && (
@@ -169,7 +173,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     {user?.email}
                   </p>
                   <div className="flex gap-2 mt-1">
-                    {user?.emailVerified ? (
+                    {!user?.email ? null : user.emailVerified ? (
                       <span className="text-xs text-green-700 flex items-center gap-0.5">
                         <CheckCircle className="w-2.5 h-2.5" /> Email
                       </span>
@@ -267,7 +271,9 @@ export default function Layout({ children }: { children: ReactNode }) {
               const Icon = item.icon;
               const active =
                 location === item.href ||
-                (item.href !== "/" && location !== "/tasks/new" && location.startsWith(item.href));
+                (item.href !== "/" &&
+                  location !== "/tasks/new" &&
+                  location.startsWith(item.href));
               return (
                 <Link key={item.href} href={item.href}>
                   <span

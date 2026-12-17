@@ -7,7 +7,7 @@ CREATE TABLE "users" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"username" text NOT NULL,
 	"password" text NOT NULL,
-	"email" text NOT NULL,
+	"email" text,
 	"phone" text,
 	"company_name" text,
 	"role" text DEFAULT 'client' NOT NULL,

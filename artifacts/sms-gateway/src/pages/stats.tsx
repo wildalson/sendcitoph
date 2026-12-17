@@ -35,9 +35,9 @@ export default function StatsPage() {
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
           {[
             { label: t("totalSent"),    value: stats.totalSent.toLocaleString(),    color: "text-foreground" },
-            { label: t("delivered"),    value: stats.totalDelivered.toLocaleString(), color: "text-green-700" },
+            { label: t("successful"),    value: stats.totalSuccessful.toLocaleString(), color: "text-green-700" },
             { label: t("failed"),       value: stats.totalFailed.toLocaleString(),  color: "text-destructive" },
-            { label: t("deliveryRate"), value: `${stats.deliveryRate}%`,            color: "text-primary" },
+            { label: t("successRate"), value: `${stats.successRate}%`,            color: "text-primary" },
             { label: t("totalCost"),    value: `₱${stats.totalCost.toFixed(2)}`,    color: "text-amber-700" },
             { label: t("avgLatency"),   value: `${stats.avgLatencyMs}ms`,           color: "text-blue-700" },
           ].map((s) => (
@@ -91,7 +91,7 @@ export default function StatsPage() {
           <div className="flex items-end gap-3 h-32">
             {[
               { label: t("sent"),      count: stats.totalSent,      color: "bg-primary" },
-              { label: t("delivered"), count: stats.totalDelivered, color: "bg-green-500" },
+              { label: t("successful"), count: stats.totalSuccessful, color: "bg-green-500" },
               { label: t("failed"),    count: stats.totalFailed,    color: "bg-destructive" },
             ].map((item) => {
               const pct = stats.totalSent > 0 ? (item.count / stats.totalSent) * 100 : 0;

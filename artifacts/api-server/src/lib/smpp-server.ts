@@ -17,6 +17,7 @@ const state = (status: string) =>
     queued: 1,
     processing: 1,
     submitted: 1,
+    accepted: 6, // ACCEPTD, distinct from a handset delivery report
     delivered: 2,
     failed: 5,
     unknown: 7,

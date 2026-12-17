@@ -8,14 +8,20 @@ import {
   jobs,
   messageRecordsTable,
 } from "@workspace/db";
-import { eq, and, desc, count } from "drizzle-orm";
+import { eq, and, desc, count, sql } from "drizzle-orm";
 import { CreateTaskBody, ListTasksQueryParams } from "@workspace/api-zod";
 import { legacyQueue } from "./studio";
 import crypto from "crypto";
 
 const router = Router();
 
-function mapTask(t: typeof tasksTable.$inferSelect, productName: string) {
+// Keep confirmed handset deliveries separate from aggregator acceptance.
+const successfulCount = sql<number>`(select count(*)::integer from ${messageRecordsTable} where ${messageRecordsTable.taskId}=${tasksTable.id} and ${messageRecordsTable.sendResult} in ('accepted','delivered'))`;
+function mapTask(
+  t: typeof tasksTable.$inferSelect,
+  productName: string,
+  successfulCount = 0,
+) {
   return {
     id: t.id,
     name: t.name,
@@ -27,6 +33,7 @@ function mapTask(t: typeof tasksTable.$inferSelect, productName: string) {
     totalRecipients: t.totalRecipients,
     sentCount: t.sentCount,
     deliveredCount: t.deliveredCount,
+    successfulCount,
     failedCount: t.failedCount,
     cost: Number(t.cost),
     scheduledAt: t.scheduledAt,
@@ -76,6 +83,7 @@ router.get("/tasks", async (req, res) => {
   const tasks = await db
     .select({
       task: tasksTable,
+      successfulCount,
       productName: productsTable.name,
     })
     .from(tasksTable)
@@ -92,7 +100,9 @@ router.get("/tasks", async (req, res) => {
     .where(whereClause);
 
   res.json({
-    data: tasks.map((r) => mapTask(r.task, r.productName ?? "")),
+    data: tasks.map((r) =>
+      mapTask(r.task, r.productName ?? "", r.successfulCount),
+    ),
     total: totals.total,
     page,
     pageSize,
@@ -167,6 +177,7 @@ router.get("/tasks/:id", async (req, res) => {
   const [row] = await db
     .select({
       task: tasksTable,
+      successfulCount,
       productName: productsTable.name,
     })
     .from(tasksTable)
@@ -186,12 +197,12 @@ router.get("/tasks/:id", async (req, res) => {
   }
   const t = row.task;
   const successRate =
-    t.sentCount > 0 ? (t.deliveredCount / t.sentCount) * 100 : 0;
+    t.sentCount > 0 ? (row.successfulCount / t.sentCount) * 100 : 0;
   const deliveryRate =
     t.totalRecipients > 0 ? (t.deliveredCount / t.totalRecipients) * 100 : 0;
 
   res.json({
-    ...mapTask(t, row.productName ?? ""),
+    ...mapTask(t, row.productName ?? "", row.successfulCount),
     successRate: Math.round(successRate * 10) / 10,
     deliveryRate: Math.round(deliveryRate * 10) / 10,
   });

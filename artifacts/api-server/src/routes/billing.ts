@@ -118,8 +118,20 @@ router.get("/billing", async (req, res) => {
 
 router.get("/billing/summary", async (req, res) => {
   const actor = (req as { user?: User }).user!;
-  const scope =
-    actor.role === "admin" ? undefined : eq(productsTable.userId, actor.id);
+  const id = req.query.productId;
+  if (
+    id !== undefined &&
+    (typeof id !== "string" ||
+      !/^[1-9][0-9]*$/.test(id) ||
+      Number(id) > 2147483647)
+  ) {
+    res.status(400).json({ error: "Invalid workspace" });
+    return;
+  }
+  const scope = and(
+    actor.role === "admin" ? undefined : eq(productsTable.userId, actor.id),
+    id === undefined ? undefined : eq(productsTable.id, Number(id)),
+  );
   const [[bills], [messages]] = await Promise.all([
     db
       .select({
@@ -141,6 +153,7 @@ router.get("/billing/summary", async (req, res) => {
     db
       .select({
         totalSent: sql<string>`count(*) filter (where ${messageRecordsTable.sendResult} <> 'simulated')`,
+        totalSuccessful: sql<number>`count(*) filter (where ${messageRecordsTable.sendResult} in ('accepted','delivered'))::integer`,
         totalDelivered: sql<string>`count(*) filter (where ${messageRecordsTable.sendResult} = 'delivered')`,
         totalFailed: sql<string>`count(*) filter (where ${messageRecordsTable.sendResult} = 'failed')`,
         totalSimulated: sql<string>`count(*) filter (where ${messageRecordsTable.sendResult} = 'simulated')`,
@@ -160,6 +173,10 @@ router.get("/billing/summary", async (req, res) => {
     totalMessages: Number(bills.totalMessages),
     totalSent,
     totalDelivered,
+    totalSuccessful: Number(messages.totalSuccessful),
+    successRate: totalSent
+      ? Math.round((messages.totalSuccessful / totalSent) * 10000) / 100
+      : 0,
     totalFailed: Number(messages.totalFailed),
     totalSimulated: Number(messages.totalSimulated),
     deliveryRate:
