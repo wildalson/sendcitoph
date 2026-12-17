@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { deliveryReason } from "../lib/delivery-reason";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   fetchLaafficReports,
@@ -38,7 +39,75 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("delivery reports", () => {
+  it("explains the recorded duration without inferring a historical TLS error", () => {
+    const times = { sendingAt: new Date(0), finishedAt: new Date(10010) };
+    expect(
+      deliveryReason({ ...times, failReason: "No route accepted submission" }),
+    ).toBe(
+      "No gateway accepted this SMS after 10s. The exact cause was not recorded.",
+    );
+    expect(deliveryReason({ ...times, failReason: "Delivery failed" })).toBe(
+      "Delivery failed",
+    );
+    expect(deliveryReason({ ...times, failReason: null })).toBeNull();
+  });
+});
+
 describe("upstream SMPP", () => {
+  it.each([
+    ["ENOTFOUND", "DNS"],
+    ["ECONNREFUSED", "refused"],
+    ["ETIMEOUT", "timed out"],
+    ["ERR_TLS_CERT_ALTNAME_INVALID", "certificate"],
+    ["unexpected", "Could not connect"],
+  ])("reports a safe reason for %s", async (code, fragment) => {
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    const pending = sendMessagesOverSmpp(smppCredentials, [message]);
+    session.emit(
+      "error",
+      Object.assign(new Error("secret smpp.example.test"), { code }),
+    );
+    const [result] = await pending;
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain(fragment);
+    expect(result.error).not.toMatch(/secret|example/);
+    expect(session.bind_transceiver).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a login timeout from a connection timeout", async () => {
+    vi.useFakeTimers();
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    const pending = sendMessagesOverSmpp(smppCredentials, [message]);
+    session.emit("secureConnect");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expect(pending).resolves.toMatchObject([
+      { status: "failed", error: "The gateway login (SMPP bind) timed out." },
+    ]);
+    expect(session.submit_sm).not.toHaveBeenCalled();
+  });
+
+  it("keeps the SMPP rejection status without copying provider text", async () => {
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    session.bind_transceiver.mockImplementation((_opts, cb) =>
+      cb({ command_status: 0 }),
+    );
+    session.submit_sm.mockImplementation((_opts, cb) =>
+      cb({ command_status: 88, message_id: "secret" }),
+    );
+    const pending = sendMessagesOverSmpp(smppCredentials, [message]);
+    session.emit("secureConnect");
+    await expect(pending).resolves.toMatchObject([
+      {
+        status: "failed",
+        error: "The gateway rejected the message (SMPP status 88).",
+      },
+    ]);
+  });
+
   it.each([{ host: "127.0.0.1" }, { smppTls: false }])(
     "never binds or polls an unsafe route",
     async (patch) => {
@@ -153,7 +222,12 @@ describe("upstream SMPP", () => {
       [message],
     );
     session.emit("secureConnect");
-    await expect(pending).resolves.toMatchObject([{ status: "failed" }]);
+    await expect(pending).resolves.toMatchObject([
+      {
+        status: "failed",
+        error: "The gateway rejected the login (SMPP status 14).",
+      },
+    ]);
     expect(smpp.connect).toHaveBeenCalledOnce();
     expect(session.submit_sm).not.toHaveBeenCalled();
   });
@@ -168,7 +242,12 @@ describe("upstream SMPP", () => {
     session.emit("connect");
     await vi.advanceTimersByTimeAsync(10_000);
     await expect(result).resolves.toMatchObject([
-      { status: "failed", messageId: "" },
+      {
+        status: "failed",
+        messageId: "",
+        error:
+          "The gateway’s secure connection (TLS) timed out before the SMS was sent.",
+      },
     ]);
     expect(session.bind_transceiver).not.toHaveBeenCalled();
     expect(session.destroy).toHaveBeenCalledOnce();

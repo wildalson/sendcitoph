@@ -38,6 +38,7 @@ import {
   providerRoute,
   verifyHost,
 } from "../lib/provider-route";
+import { deliveryReason } from "../lib/delivery-reason";
 import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
@@ -160,6 +161,7 @@ async function ledger(tx: Tx, w: Workspace) {
       prepaid,
       publicId,
       ...record,
+      failReason: deliveryReason(record),
       task,
       content: body,
       sender,
@@ -1022,6 +1024,7 @@ async function submit(
   attemptId: string,
   noteRoute: (route: Message["routes"][number]) => Promise<void>,
 ) {
+  let lastFailure = "No gateway is available for this SMS.";
   for (const route of m.routes) {
     const { g, sender } = route;
     if (sandboxOnly && g.id !== "test") continue;
@@ -1049,17 +1052,26 @@ async function submit(
           Authorization: "Bearer " + credentials.password,
         },
         JSON.stringify({ ...input, appId: credentials.app }),
+        (reason) => {
+          lastFailure = reason;
+        },
       );
       if (!response) continue;
       if ([401, 403, 429].includes(response.status)) {
-        await response.body?.cancel();
+        await response.body?.cancel().catch(() => {});
+        lastFailure =
+          response.status === 429
+            ? "The gateway rate limit was reached (HTTP 429)."
+            : `The gateway denied access (HTTP ${response.status}).`;
         continue;
       }
       // A definitive input rejection cannot have an accepted message ID.
       // Keep timeouts, conflicts and ambiguous responses for reconciliation.
       if ([400, 404, 405, 413, 415, 422].includes(response.status)) {
         await response.body?.cancel().catch(() => {});
-        throw new InputError("Provider rejected the submission");
+        throw new InputError(
+          `The gateway rejected the message (HTTP ${response.status}).`,
+        );
       }
       const data = (await response.json()) as { messageId?: string };
       if (
@@ -1094,8 +1106,9 @@ async function submit(
       return { route, ...result };
     if (result?.status !== "failed")
       throw Error("Confirm outcome with provider");
+    lastFailure = result.error ?? "The gateway did not accept the SMS.";
   }
-  throw new InputError("No route accepted submission");
+  throw new InputError(lastFailure);
 }
 
 async function dispatch(job: typeof jobs.$inferSelect) {

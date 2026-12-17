@@ -1,6 +1,7 @@
 import { useParams, Link } from "wouter";
 import { useGetTask, useListRecords } from "@workspace/api-client-react";
 import { ArrowLeft, CheckCircle, XCircle, Send, TrendingUp } from "lucide-react";
+import { DeliveryNote } from "@/components/DeliveryNote";
 import { displaySendTime } from "@/lib/schedule";
 
 const RESULT_STYLES: Record<string, string> = {
@@ -130,6 +131,7 @@ export default function TaskDetailPage() {
                     <span className={`px-1.5 py-0.5 rounded border text-xs ${RESULT_STYLES[r.sendResult]}`}>
                       {RESULT_LABELS[r.sendResult] ?? r.sendResult}
                     </span>
+                    <DeliveryNote reason={r.failReason} />
                   </td>
                   <td className="px-4 py-2.5 text-muted-foreground">
                     {r.deliveredAt ? new Date(r.deliveredAt).toLocaleString("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—"}

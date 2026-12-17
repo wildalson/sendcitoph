@@ -20,6 +20,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { DeliveryNote } from "@/components/DeliveryNote";
 import { detectOperator } from "@/lib/ph-operators";
 import {
   gatewayAddress,
@@ -1255,6 +1256,19 @@ function Campaigns(p: Props) {
     "Failed|失败",
     "Cancelled|已取消",
   ];
+  const notes = new Map<number, string>();
+  for (const { taskId, failReason } of p.records) {
+    if (!failReason) continue;
+    const previous = notes.get(taskId);
+    notes.set(
+      taskId,
+      previous && previous !== failReason
+        ? t(
+            "Multiple issues. See the report for each recipient.|有多个问题，请查看每位收件人的报告。",
+          )
+        : failReason,
+    );
+  }
   function workflow() {
     p.edit(
       <Editor
@@ -1412,7 +1426,7 @@ function Campaigns(p: Props) {
               date(job?.due ?? task.createdAt, "Asia/Manila"),
               <>
                 <Badge value={job?.status ?? task.status} />
-                {job?.error}
+                <DeliveryNote reason={job?.error || notes.get(task.id)} />
               </>,
               task.totalRecipients,
               task.deliveredCount + " / " + task.failedCount,
@@ -2955,7 +2969,7 @@ function Reports(p: Props) {
       (!filter.gateway || r.gateway === filter.gateway) &&
       day >= filter.from &&
       (!filter.to || day <= filter.to) &&
-      [r.messageId, r.task, r.recipient]
+      [r.messageId, r.task, r.recipient, r.failReason]
         .join(" ")
         .toLowerCase()
         .includes(filter.query.toLowerCase())
@@ -3079,7 +3093,10 @@ function Reports(p: Props) {
           r.task,
           r.recipient,
           gatewayName(p, r.gateway),
-          <Badge value={r.sendResult} />,
+          <>
+            <Badge value={r.sendResult} />
+            <DeliveryNote reason={r.failReason} />
+          </>,
           r.messageId,
           money(Number(r.estimate)),
           <button

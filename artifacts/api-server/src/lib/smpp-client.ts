@@ -1,7 +1,12 @@
 import type { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
-import { GatewayError, gatewayTls, requirePublicHost } from "./gateway-network";
+import {
+  connectionFailure,
+  GatewayError,
+  gatewayTls,
+  requirePublicHost,
+} from "./gateway-network";
 import { measure } from "@workspace/api-zod/studio";
 
 type SmppCredentials = {
@@ -94,7 +99,12 @@ function waitForSession<T>(
     const closed = () =>
       fail(new Error(`SMPP session closed during ${operation}`));
     const timer = setTimeout(
-      () => fail(new Error(`SMPP ${operation} timed out`)),
+      () =>
+        fail(
+          Object.assign(new Error(`SMPP ${operation} timed out`), {
+            code: "ETIMEOUT",
+          }),
+        ),
       timeoutMs,
     );
 
@@ -122,6 +132,11 @@ async function connect(credentials: SmppCredentials): Promise<SmppSession> {
   });
   // Preserve an error listener during handoffs between commands and cleanup.
   session.on("error", () => {});
+  let tcpConnected = false;
+  const onConnect = () => {
+    tcpConnected = true;
+  };
+  session.once("connect", onConnect);
   const event = "secureConnect";
   let onConnected: () => void = () => {};
   try {
@@ -137,13 +152,21 @@ async function connect(credentials: SmppCredentials): Promise<SmppSession> {
   } catch (error) {
     // The library's timeout ends at TCP connect and does not cover TLS handshake.
     session.destroy();
-    throw error;
+    throw new SessionFailure(connectionFailure(error, tcpConnected));
   } finally {
+    session.removeListener("connect", onConnect);
     session.removeListener(event, onConnected);
   }
 }
 
-class BindRejected extends Error {}
+// Only locally constructed explanations may be returned to the caller.
+class SessionFailure extends Error {}
+class BindRejected extends SessionFailure {}
+
+function rejection(operation: "login" | "message", status?: number) {
+  const detail = Number.isInteger(status) ? ` (SMPP status ${status})` : "";
+  return `The gateway rejected the ${operation}${detail}.`;
+}
 
 async function bindTransceiver(
   session: SmppSession,
@@ -167,7 +190,7 @@ async function bindTransceiver(
     "bind",
   );
   if (response.command_status !== 0)
-    throw new BindRejected("SMPP bind was rejected");
+    throw new BindRejected(rejection("login", response.command_status));
 }
 
 // Only move to another server before any submit_sm is sent. The same
@@ -175,6 +198,7 @@ async function bindTransceiver(
 async function openBoundSession(
   credentials: SmppCredentials,
 ): Promise<SmppSession> {
+  let lastFailure = new SessionFailure("Could not connect to the SMS gateway.");
   for (const address of credentials.host.split(",")) {
     let session: SmppSession | undefined;
     try {
@@ -185,9 +209,22 @@ async function openBoundSession(
       session?.destroy();
       // Explicit login rejection or throttling applies to the account.
       if (error instanceof BindRejected) throw error;
+      if (session) {
+        const timeout = (error as NodeJS.ErrnoException | null)?.code;
+        lastFailure = new SessionFailure(
+          timeout === "ETIMEOUT" || timeout === "ETIMEDOUT"
+            ? "The gateway login (SMPP bind) timed out."
+            : "The connection closed during gateway login (SMPP bind).",
+        );
+      } else {
+        lastFailure =
+          error instanceof SessionFailure
+            ? error
+            : new SessionFailure(connectionFailure(error, false));
+      }
     }
   }
-  throw new Error("No SMPP host connected");
+  throw lastFailure;
 }
 
 function failed(recipient: string, error: string): SubmitMessageResult {
@@ -255,7 +292,7 @@ async function submitSm(
   if (typeof response.command_status === "number") {
     return failed(
       input.recipient,
-      `SMPP submit failed with status ${response.command_status}`,
+      rejection("message", response.command_status),
     );
   }
   return unknown(input.recipient);
@@ -359,10 +396,12 @@ export async function sendMessagesOverSmpp(
       }
     }
     return results;
-  } catch {
-    return messages.map(({ recipient }) =>
-      failed(recipient, "SMPP connection or bind failed before submission"),
-    );
+  } catch (error) {
+    const reason =
+      error instanceof SessionFailure
+        ? error.message
+        : "Could not connect to the SMS gateway.";
+    return messages.map(({ recipient }) => failed(recipient, reason));
   } finally {
     session?.destroy();
   }

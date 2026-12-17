@@ -1,6 +1,11 @@
 import { Agent, request } from "node:https";
 import { Readable } from "node:stream";
-import { GatewayError, gatewayTls, requirePublicHost } from "./gateway-network";
+import {
+  connectionFailure,
+  GatewayError,
+  gatewayTls,
+  requirePublicHost,
+} from "./gateway-network";
 
 // Keep the supplier socket pool separate from other HTTP clients. Use the
 // guarded DNS lookup on every new connection and never follow redirects.
@@ -10,11 +15,12 @@ function post(
   url: URL,
   headers: Record<string, string>,
   body: string,
-): Promise<Response | undefined> {
+): Promise<Response | string> {
   if (url.protocol !== "https:")
     throw new GatewayError("The aggregator API requires HTTPS.");
   requirePublicHost(url.hostname);
   return new Promise((resolve, reject) => {
+    let tcpConnected = false;
     let connected = false;
     const req = request(
       url,
@@ -42,16 +48,20 @@ function post(
     );
     req.on("socket", (socket) => {
       if (req.reusedSocket || !socket.connecting) connected = true;
-      else
+      else {
+        socket.once("connect", () => {
+          tcpConnected = true;
+        });
         socket.once("secureConnect", () => {
           connected = true;
         });
+      }
     });
     req.once("error", (error) => {
       // Only retry if TLS never completed. The provider may have accepted
       // a POST on an established socket even if no response arrived.
       if (connected || req.reusedSocket) reject(error);
-      else resolve(undefined);
+      else resolve(connectionFailure(error, tcpConnected));
     });
     req.end(body);
   });
@@ -61,10 +71,14 @@ export async function submitHttp(
   endpoints: URL[],
   headers: Record<string, string>,
   body: string,
+  onFailure?: (reason: string) => void,
 ): Promise<Response | undefined> {
+  let failure = "No gateway endpoint is available.";
   for (const url of endpoints) {
     const response = await post(url, headers, body);
-    if (response) return response;
+    if (typeof response !== "string") return response;
+    failure = response;
   }
+  onFailure?.(failure);
   return undefined;
 }

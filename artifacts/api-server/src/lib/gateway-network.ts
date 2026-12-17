@@ -4,6 +4,39 @@ import { networkInterfaces } from "node:os";
 
 export class GatewayError extends Error {}
 
+// These messages reach customer reports. Never copy socket errors, endpoints,
+// certificates or provider response bodies into them.
+export function connectionFailure(error: unknown, tcpConnected: boolean) {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  switch (code) {
+    case "ETIMEOUT":
+    case "ETIMEDOUT":
+    case "ABORT_ERR":
+      return tcpConnected
+        ? "The gateway’s secure connection (TLS) timed out before the SMS was sent."
+        : "The gateway connection timed out before the SMS was sent.";
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return "The gateway address could not be resolved (DNS).";
+    case "ECONNREFUSED":
+      return "The gateway refused the connection.";
+    case "ENETUNREACH":
+    case "EHOSTUNREACH":
+      return "The gateway could not be reached.";
+    case "ERR_TLS_CERT_ALTNAME_INVALID":
+    case "CERT_HAS_EXPIRED":
+    case "DEPTH_ZERO_SELF_SIGNED_CERT":
+    case "SELF_SIGNED_CERT_IN_CHAIN":
+    case "UNABLE_TO_GET_ISSUER_CERT_LOCALLY":
+    case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
+      return "The gateway’s TLS certificate could not be verified.";
+    default:
+      return tcpConnected
+        ? "The gateway’s secure connection (TLS) failed before the SMS was sent."
+        : "Could not connect to the SMS gateway.";
+  }
+}
+
 // Public supplier endpoints only. Cover special-purpose and transition ranges
 // as well as this machine's own public addresses. No per-provider configuration.
 const blocked = new BlockList();

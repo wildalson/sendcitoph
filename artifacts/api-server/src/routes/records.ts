@@ -13,6 +13,7 @@ import {
 import { eq, and, gte, lte, lt, desc, sql } from "drizzle-orm";
 import { ListRecordsQueryParams } from "@workspace/api-zod";
 import { detectPhilippineOperator, PREFIX_OPERATOR } from "../lib/ph-operators";
+import { deliveryReason } from "../lib/delivery-reason";
 import { prepaidRecord } from "../lib/delivery-charging";
 const router = Router();
 
@@ -187,7 +188,7 @@ router.get("/records/management", async (req, res) => {
       finishingTime: r.record.finishedAt ?? r.record.deliveredAt,
       source: r.source,
       type: r.productType,
-      failReason: r.record.failReason,
+      failReason: deliveryReason(r.record),
     }));
     if (exportCsv) {
       const headers = [
@@ -205,6 +206,7 @@ router.get("/records/management", async (req, res) => {
         "Billed number",
         "Status",
         "Finishing time",
+        "Failure reason",
       ];
       const cell = (x: unknown) => {
         let s = x instanceof Date ? x.toISOString() : String(x ?? "");
@@ -236,6 +238,7 @@ router.get("/records/management", async (req, res) => {
               r.billedNumber,
               r.status,
               r.finishingTime,
+              r.failReason,
             ]
               .map(cell)
               .join(","),
@@ -368,7 +371,7 @@ router.get("/records", async (req, res) => {
       operator: detectPhilippineOperator(r.record.recipient),
       recipient: r.record.recipient,
       sendResult: r.record.sendResult,
-      failReason: r.record.failReason,
+      failReason: deliveryReason(r.record),
       deliveredAt: r.record.deliveredAt,
       deliveryLatency: r.record.deliveryLatency,
       cost: Number(r.amount ?? 0),

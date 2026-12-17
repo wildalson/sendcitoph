@@ -96,7 +96,13 @@ describe("HTTP upstream failover", () => {
   it("fails before sending if no certificate matches", async () => {
     const url = await listen(200);
     url.hostname = "wrong.example.test";
-    await expect(submitHttp([url], headers, body)).resolves.toBeUndefined();
+    const rejected = vi.fn();
+    await expect(
+      submitHttp([url], headers, body, rejected),
+    ).resolves.toBeUndefined();
+    expect(rejected).toHaveBeenCalledWith(
+      "The gateway’s TLS certificate could not be verified.",
+    );
     expect(requests).toHaveLength(0);
   });
 

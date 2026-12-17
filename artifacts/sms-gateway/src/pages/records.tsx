@@ -2,6 +2,7 @@ import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
 import { useEffect, useState } from "react";
 import { Download, RefreshCw, Search } from "lucide-react";
+import { DeliveryNote } from "@/components/DeliveryNote";
 import { formatPhp } from "@/components/ClientWallet";
 const deliveryStates: Record<string, { label: string; color: string }> = {
   processing: { label: "Submitting", color: "text-primary" },
@@ -40,7 +41,7 @@ type Row = {
   billedNumber: number;
   status: string;
   finishingTime: string | null;
-  failReason?: string;
+  failReason?: string | null;
 };
 type Data = {
   rows: Row[];
@@ -347,9 +348,9 @@ export default function RecordsPage() {
                     <td className="p-3 font-mono">{r.recipient}</td>
                     <td
                       className={`p-3 font-medium ${state?.color ?? "text-muted-foreground"}`}
-                      title={r.failReason}
                     >
                       {state?.label ?? "—"}
+                      <DeliveryNote reason={r.failReason} />
                     </td>
                     <td className="p-3 font-mono">{money(r.cost)}</td>
                     <td className="p-3 font-mono">
