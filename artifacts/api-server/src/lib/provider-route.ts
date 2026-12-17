@@ -7,7 +7,7 @@ import {
   type State,
 } from "@workspace/api-zod/studio";
 
-import { GatewayError, requirePublicHost } from "./gateway-network";
+import { GatewayError, requirePublicHost, useSmppTls } from "./gateway-network";
 export { GatewayError };
 
 const settings = gatewaySchema.pick({
@@ -91,10 +91,7 @@ export function verifyHost(g: Gateway) {
   const urls = endpoints(g);
   if (g.protocol === "HTTP")
     throw new GatewayError("Use the aggregator’s HTTPS URL for live delivery.");
-  if (g.protocol === "SMPP" && !g.smppTls)
-    throw new GatewayError(
-      "Use the aggregator’s SMPP TLS host and port for live delivery.",
-    );
+  if (g.protocol === "SMPP") useSmppTls(g);
   for (const url of urls) requirePublicHost(url.hostname);
   return urls;
 }

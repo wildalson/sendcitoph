@@ -243,6 +243,24 @@ describe("client gateway selection", () => {
 });
 
 describe("aggregator routes", () => {
+  it("keeps TLS as default and rechecks the legacy exception on every use", () => {
+    const config = { ...input, host: "1.1.1.1", port: 8001 };
+    vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", `${input.id}@1.1.1.1:8001`);
+    try {
+      expect(providerRoute(config, [], false).smppTls).toBe(true);
+      const plain = providerRoute({ ...config, smppTls: false }, [], false);
+      expect(verifyHost(plain)).toHaveLength(1);
+      expect(() => verifyHost({ ...plain, port: 2775 })).toThrow(GatewayError);
+      vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", "");
+      expect(() => verifyHost(plain)).toThrow(GatewayError);
+      vi.stubEnv("SENDCITO_PLAIN_SMPP_ROUTES", `${input.id}@127.0.0.1:8001`);
+      expect(() => verifyHost({ ...plain, host: "127.0.0.1" })).toThrow(
+        GatewayError,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("saves preview routes paused with server-managed defaults", () => {
     const route = providerRoute(
       {

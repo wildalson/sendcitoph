@@ -2212,6 +2212,15 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
   const smpp = kind === "SMPP";
   const existing = kind === initialKind ? gateway : undefined;
   const { protocol, host, mixed } = gatewayAddress(kind, addresses, existing);
+  const [portText, setPortText] = useState(
+    String(existing?.protocol === "SMPP" ? existing.port : 2775),
+  );
+  // The server pins each plaintext exception to the exact saved endpoint.
+  const plain =
+    smpp &&
+    existing?.smppTls === false &&
+    existing.host === host &&
+    existing.port === Number(portText);
   return (
     <Editor
       title={gateway ? "Edit gateway|编辑网关" : "Add gateway|添加网关"}
@@ -2229,7 +2238,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           !existing ||
           existing.protocol !== protocol ||
           existing.host !== host ||
-          (smpp && (existing.port !== port || !existing.smppTls));
+          (smpp && (existing.port !== port || existing.smppTls !== !plain));
         if (
           (changed || values.key || values.password || values.app) &&
           (!values.key.trim() || !values.password)
@@ -2249,7 +2258,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             protocol,
             host,
             port,
-            smppTls: smpp ? true : undefined,
+            smppTls: smpp ? !plain : undefined,
             enabled: gateway?.enabled ?? !p.sandboxOnly,
           },
           credentials: values.key
@@ -2278,6 +2287,11 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
               onClick={() => {
                 if (kind === option) return;
                 setKind(option);
+                setPortText(
+                  String(
+                    option === initialKind && gateway ? gateway.port : 2775,
+                  ),
+                );
                 setAddresses(
                   option === initialKind ? gatewayHostInput(gateway) : "",
                 );
@@ -2292,6 +2306,8 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             t("Mixed protocols|协议不一致")
           ) : protocol === "HTTP" ? (
             t("HTTPS required|需要 HTTPS")
+          ) : plain ? (
+            t("SMPP plaintext|SMPP（明文）")
           ) : (
             <>
               <ShieldCheck size={15} />
@@ -2346,16 +2362,19 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
                   required
                   min={1}
                   max={65535}
-                  defaultValue={existing?.port ?? 2775}
+                  value={portText}
+                  onChange={(event) => setPortText(event.target.value)}
                 />
               </label>
             )}
           </div>
           <small id="gateway-host-hint" className="block mt-1.5">
             {t(
-              smpp
-                ? "Enter the public host and TLS port from your aggregator. Separate backup hosts with commas. All hosts share the same port.|填写聚合商提供的公网主机和 TLS 端口。多个备用主机用逗号分隔，所有主机共用同一端口。"
-                : "Enter the aggregator’s public HTTPS URL. Separate backup hosts with commas.|输入聚合商的公网 HTTPS 网址。备用主机用逗号分隔。",
+              plain
+                ? "This connection sends credentials, phone numbers and SMS text without encryption. Changing the host or port requires TLS.|此连接以明文传输凭据、手机号码和短信内容。更改主机或端口后必须使用 TLS。"
+                : smpp
+                  ? "Enter the public host and TLS port from your aggregator. Separate backup hosts with commas. All hosts share the same port.|填写聚合商提供的公网主机和 TLS 端口。多个备用主机用逗号分隔，所有主机共用同一端口。"
+                  : "Enter the aggregator’s public HTTPS URL. Separate backup hosts with commas.|输入聚合商的公网 HTTPS 网址。备用主机用逗号分隔。",
             )}
           </small>
         </div>

@@ -132,6 +132,33 @@ export const gatewayLookup: LookupFunction = (host, options, callback) => {
   });
 };
 
+// A legacy exception belongs to one stored route and one literal IPv4
+// destination. Never infer plaintext from a timeout, DNS or port number.
+export function useSmppTls(route: {
+  id?: string;
+  host: string;
+  port: number;
+  smppTls?: boolean;
+}): boolean {
+  if (route.smppTls === true) return true;
+  if (
+    route.smppTls === false &&
+    route.id &&
+    /^[a-f0-9-]{36}$/i.test(route.id) &&
+    isIP(route.host) === 4 &&
+    Number.isInteger(route.port) &&
+    route.port > 0 &&
+    route.port <= 65535 &&
+    process.env.SENDCITO_PLAIN_SMPP_ROUTES?.split(",").includes(
+      `${route.id}@${route.host}:${route.port}`,
+    )
+  ) {
+    requirePublicHost(route.host);
+    return false;
+  }
+  throw new GatewayError("This gateway requires an SMPP TLS endpoint.");
+}
+
 export const gatewayTls = {
   lookup: gatewayLookup,
   minVersion: "TLSv1.2",

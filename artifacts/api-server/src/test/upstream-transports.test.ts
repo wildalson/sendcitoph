@@ -36,6 +36,7 @@ function smppSession() {
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -55,6 +56,98 @@ describe("delivery reports", () => {
 });
 
 describe("upstream SMPP", () => {
+  const pinned = {
+    ...smppCredentials,
+    id: "00000000-0000-4000-8000-000000000001",
+    host: "1.1.1.1",
+    port: 8001,
+    smppTls: false,
+  };
+  function allowPinned() {
+    vi.stubEnv(
+      "SENDCITO_PLAIN_SMPP_ROUTES",
+      `${pinned.id}@${pinned.host}:${pinned.port}`,
+    );
+  }
+
+  it("binds over TCP for the pinned route and uses that transport for receipt queries", async () => {
+    allowPinned();
+    const send = smppSession(),
+      query = smppSession();
+    smpp.connect.mockReturnValueOnce(send).mockReturnValueOnce(query);
+    for (const s of [send, query])
+      s.bind_transceiver.mockImplementation((_o, cb) =>
+        cb({ command_status: 0 }),
+      );
+    send.submit_sm.mockImplementation((_o, cb) =>
+      cb({ command_status: 0, message_id: "ref" }),
+    );
+    query.query_sm.mockImplementation((_o, cb) =>
+      cb({ command_status: 0, message_id: "ref", message_state: 2 }),
+    );
+    const pending = sendMessagesOverSmpp(pinned, [message]);
+    expect(send.bind_transceiver).not.toHaveBeenCalled();
+    send.emit("connect");
+    expect((await pending)[0]).toMatchObject({
+      status: "submitted",
+      messageId: "ref",
+    });
+    const reports = queryMessagesOverSmpp(pinned, [
+      { messageId: "ref", senderId: "Example" },
+    ]);
+    query.emit("connect");
+    expect((await reports).get("ref")?.sendResult).toBe("delivered");
+    for (const s of [send, query]) {
+      expect(s.destroy).toHaveBeenCalledOnce();
+      expect(s.bind_transceiver).toHaveBeenCalledOnce();
+    }
+    expect(smpp.connect).toHaveBeenCalledTimes(2);
+    for (const [opts] of smpp.connect.mock.calls) {
+      expect(opts).toMatchObject({ host: pinned.host, port: 8001, tls: false });
+      expect(opts).not.toHaveProperty("servername");
+    }
+  });
+
+  it.each([
+    { id: "00000000-0000-4000-8000-000000000002" },
+    { id: undefined },
+    { smppTls: undefined },
+    { port: 8002 },
+    { host: "8.8.8.8" },
+    { host: "1.1.1.1,8.8.8.8" },
+    { host: "smpp.example.test" },
+  ])(
+    "rejects a mismatched plain route before any connection %o",
+    async (patch) => {
+      allowPinned();
+      const route = { ...pinned, ...patch };
+      expect((await sendMessagesOverSmpp(route, [message]))[0].status).toBe(
+        "failed",
+      );
+      await expect(
+        queryMessagesOverSmpp(route, [
+          { messageId: "ref", senderId: "Example" },
+        ]),
+      ).rejects.toThrow();
+      expect(smpp.connect).not.toHaveBeenCalled();
+    },
+  );
+  it("does not downgrade a TLS connection on an approved endpoint", async () => {
+    allowPinned();
+    const session = smppSession();
+    smpp.connect.mockReturnValue(session);
+    const pending = sendMessagesOverSmpp({ ...pinned, smppTls: true }, [
+      message,
+    ]);
+    session.emit("connect");
+    session.emit("error", new Error("TLS handshake failed"));
+    expect((await pending)[0].status).toBe("failed");
+    expect(session.bind_transceiver).not.toHaveBeenCalled();
+    expect(smpp.connect).toHaveBeenCalledOnce();
+    expect(smpp.connect).toHaveBeenCalledWith(
+      expect.objectContaining({ tls: true, rejectUnauthorized: true }),
+    );
+  });
   it.each([
     ["ENOTFOUND", "DNS"],
     ["ECONNREFUSED", "refused"],

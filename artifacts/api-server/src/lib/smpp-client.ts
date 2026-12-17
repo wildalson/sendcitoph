@@ -3,13 +3,14 @@ import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import {
   connectionFailure,
-  GatewayError,
+  useSmppTls,
   gatewayTls,
   requirePublicHost,
 } from "./gateway-network";
 import { measure } from "@workspace/api-zod/studio";
 
 type SmppCredentials = {
+  id?: string;
   host: string;
   port: number;
   systemId: string;
@@ -118,16 +119,18 @@ function waitForSession<T>(
   });
 }
 
-async function connect(credentials: SmppCredentials): Promise<SmppSession> {
+async function connect(
+  credentials: SmppCredentials,
+  tls: boolean,
+): Promise<SmppSession> {
   const host = credentials.host.replace(/^\[|\]$/g, "");
-  if (!credentials.smppTls) throw new GatewayError("SMPP requires TLS.");
   requirePublicHost(host);
   const session = smpp.connect({
     host,
     port: credentials.port,
-    tls: true,
-    ...gatewayTls,
-    ...(isIP(host) ? {} : { servername: host }),
+    tls,
+    ...(tls ? gatewayTls : {}),
+    ...(tls && !isIP(host) ? { servername: host } : {}),
     connectTimeout: CONNECT_TIMEOUT_MS,
   });
   // Preserve an error listener during handoffs between commands and cleanup.
@@ -137,7 +140,7 @@ async function connect(credentials: SmppCredentials): Promise<SmppSession> {
     tcpConnected = true;
   };
   session.once("connect", onConnect);
-  const event = "secureConnect";
+  const event = tls ? "secureConnect" : "connect";
   let onConnected: () => void = () => {};
   try {
     return await waitForSession<SmppSession>(
@@ -152,7 +155,7 @@ async function connect(credentials: SmppCredentials): Promise<SmppSession> {
   } catch (error) {
     // The library's timeout ends at TCP connect and does not cover TLS handshake.
     session.destroy();
-    throw new SessionFailure(connectionFailure(error, tcpConnected));
+    throw new SessionFailure(connectionFailure(error, tls && tcpConnected));
   } finally {
     session.removeListener("connect", onConnect);
     session.removeListener(event, onConnected);
@@ -199,10 +202,12 @@ async function openBoundSession(
   credentials: SmppCredentials,
 ): Promise<SmppSession> {
   let lastFailure = new SessionFailure("Could not connect to the SMS gateway.");
+  // Validate the complete endpoint list before splitting for TLS failover.
+  const tls = useSmppTls(credentials);
   for (const address of credentials.host.split(",")) {
     let session: SmppSession | undefined;
     try {
-      session = await connect({ ...credentials, host: address.trim() });
+      session = await connect({ ...credentials, host: address.trim() }, tls);
       await bindTransceiver(session, credentials);
       return session;
     } catch (error) {

@@ -116,6 +116,7 @@ export async function pollDeliveryReports() {
               host: gateway.host,
               port: gateway.port,
               systemId: apiKey,
+              id: gateway.id,
               smppTls: gateway.smppTls,
               password: apiSecret,
               appId,

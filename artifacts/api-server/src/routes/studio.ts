@@ -1092,6 +1092,7 @@ async function submit(
         host: g.host,
         port: g.port,
         systemId: credentials.key,
+        id: g.id,
         smppTls: g.smppTls,
         password: credentials.password,
         appId: credentials.app,
