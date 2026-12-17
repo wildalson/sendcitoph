@@ -82,8 +82,9 @@ export default function AdminSettings() {
                 rows: [
                   ["Currency", "PHP"],
                   ["Pricing", "Per SMS segment"],
-                  ["Reserve funds", "When queued"],
-                  ["Charge funds", "Confirmed delivery"],
+                  ["Charge funds", "On send"],
+                  ["Scheduled sends", "Reserved until dispatch"],
+                  ["Refunds", "Automatic on failure"],
                   [
                     "USD reporting",
                     data.usdRate ? "₱" + data.usdRate.toFixed(2) + " / USD" : "Disabled",

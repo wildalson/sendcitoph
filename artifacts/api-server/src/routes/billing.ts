@@ -8,7 +8,7 @@ import {
   usersTable,
   type User,
 } from "@workspace/db";
-import { eq, and, gt, gte, lte, desc, sql } from "drizzle-orm";
+import { eq, and, ne, gte, lte, desc, sql } from "drizzle-orm";
 import { ListBillingQueryParams } from "@workspace/api-zod";
 
 const router = Router();
@@ -135,7 +135,7 @@ router.get("/billing/summary", async (req, res) => {
         and(
           scope,
           eq(billingRecordsTable.type, "sms"),
-          gt(billingRecordsTable.messageCount, 0),
+          ne(billingRecordsTable.messageCount, 0),
         ),
       ),
     db

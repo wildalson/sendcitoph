@@ -13,7 +13,16 @@ import {
 import { eq, and, gte, lte, lt, desc, sql } from "drizzle-orm";
 import { ListRecordsQueryParams } from "@workspace/api-zod";
 import { detectPhilippineOperator, PREFIX_OPERATOR } from "../lib/ph-operators";
+import { prepaidRecord } from "../lib/delivery-charging";
 const router = Router();
+
+// New debits cover the entire send. Each recipient carries its exact share,
+// zeroed on refund. Older entries are linked to individual delivery receipts.
+const cost = sql<string>`case when ${prepaidRecord} then ${messageRecordsTable.cost}
+  else coalesce((select b.amount from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0) end`;
+const billed = sql<number>`case when ${prepaidRecord} then
+  case when ${messageRecordsTable.cost}>0 then ${messageRecordsTable.segments} else 0 end
+  else coalesce((select b.message_count from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0) end`;
 
 // Enterprise records: one filtered query definition for list, totals, and CSV.
 router.get("/records/management", async (req, res) => {
@@ -67,8 +76,6 @@ router.get("/records/management", async (req, res) => {
     const source = sql<string>`coalesce(${a2pRequests.protocol},'PORTAL')`;
     const appName = sql<string>`coalesce(${a2pAccounts.name},${productsTable.name},'Unknown')`;
     const productType = sql<string>`coalesce(${a2pAccounts.productType},'SMS')`;
-    const cost = sql<string>`coalesce((select sum(b.amount) from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0)`;
-    const billed = sql<number>`coalesce((select sum(b.message_count) from ${billingRecordsTable} b where b.message_record_id=${messageRecordsTable.id}),0)`;
     const conditions = [];
     if (user.role !== "admin")
       conditions.push(eq(productsTable.userId, user.id));
@@ -324,7 +331,7 @@ router.get("/records", async (req, res) => {
       messageContent: sql<string>`coalesce(${details.content}, ${tasksTable.messageContent})`,
       senderId: sql<string>`coalesce(${details.sender}, ${tasksTable.senderId})`,
       productName: productsTable.name,
-      amount: billingRecordsTable.amount,
+      amount: cost,
       publicId: a2pRequests.id,
     })
     .from(messageRecordsTable)
@@ -333,10 +340,6 @@ router.get("/records", async (req, res) => {
     .leftJoin(
       productsTable,
       eq(messageRecordsTable.productId, productsTable.id),
-    )
-    .leftJoin(
-      billingRecordsTable,
-      eq(billingRecordsTable.messageRecordId, messageRecordsTable.id),
     )
     .leftJoin(a2pRequests, eq(a2pRequests.task, messageRecordsTable.taskId))
     .where(whereClause)
@@ -389,17 +392,13 @@ router.get("/records/stats", async (req, res) => {
       sent: sql<number>`count(*)::integer`,
       delivered: sql<number>`count(*) filter(where ${messageRecordsTable.sendResult}='delivered')::integer`,
       failed: sql<number>`count(*) filter(where ${messageRecordsTable.sendResult}='failed')::integer`,
-      amount: sql<string>`coalesce(sum(${billingRecordsTable.amount}),0)`,
+      amount: sql<string>`coalesce(sum(${cost}),0)`,
       latency: sql<number>`coalesce(round(avg(${messageRecordsTable.deliveryLatency})),0)::integer`,
     })
     .from(messageRecordsTable)
     .innerJoin(
       productsTable,
       eq(messageRecordsTable.productId, productsTable.id),
-    )
-    .leftJoin(
-      billingRecordsTable,
-      eq(billingRecordsTable.messageRecordId, messageRecordsTable.id),
     )
     .where(
       and(

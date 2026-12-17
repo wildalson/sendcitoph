@@ -51,7 +51,7 @@ export function ClientWallet({
       amount: wallet?.availableBalance,
     },
     {
-      label: zh ? "待结算冻结资金" : "Held for pending activity",
+      label: zh ? "预留金额" : "Reserved for scheduled sends",
       amount: wallet?.reservedBalance,
     },
     { label: zh ? "账面余额" : "Ledger balance", amount: wallet?.balance },

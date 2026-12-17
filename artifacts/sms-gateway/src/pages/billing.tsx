@@ -31,12 +31,14 @@ interface ClientBillingSummary extends BillingSummary {
 }
 
 function entryKind(row: LedgerEntry) {
+  if (row.type === "sms" && row.messageCount < 0) return "refund";
   if (row.type === "sms") return row.messageCount > 0 ? "sms" : "deduction";
   return row.amount < 0 ? "deduction" : "recharge";
 }
 
 function walletChange(row: LedgerEntry) {
   const amount = row.amountExact ?? row.amount.toFixed(6);
+  if (entryKind(row) === "refund") return amount.replace(/^-/, "");
   return row.type === "sms" &&
     !amount.startsWith("-") &&
     !/^0(?:\.0+)?$/.test(amount)
@@ -290,17 +292,21 @@ export default function BillingPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       <span
-                        className={`px-1.5 py-0.5 rounded border capitalize ${b.type === "sms" ? "bg-blue-500/10 text-blue-700 border-blue-500/20" : "bg-green-500/10 text-green-700 border-green-500/20"}`}
+                        className={`px-1.5 py-0.5 rounded border capitalize ${b.type === "sms" && entryKind(b) !== "refund" ? "bg-blue-500/10 text-blue-700 border-blue-500/20" : "bg-green-500/10 text-green-700 border-green-500/20"}`}
                       >
-                        {entryKind(b) === "sms"
+                        {entryKind(b) === "refund"
                           ? zh
-                            ? "短信扣费"
-                            : "SMS charge"
-                          : entryKind(b) === "deduction"
+                            ? "短信退款"
+                            : "SMS refund"
+                          : entryKind(b) === "sms"
                             ? zh
-                              ? "扣减"
-                              : "Deduction"
-                            : t("recharge")}
+                              ? "短信扣费"
+                              : "SMS charge"
+                            : entryKind(b) === "deduction"
+                              ? zh
+                                ? "扣减"
+                                : "Deduction"
+                              : t("recharge")}
                       </span>
                     </td>
                     <td className="px-4 py-2.5 text-foreground max-w-[120px] truncate">

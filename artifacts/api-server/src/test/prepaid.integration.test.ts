@@ -138,6 +138,7 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       segments: number,
       inFlight = false,
       createdAt = new Date(),
+      prepaid = false,
     ) {
       const attemptId = randomUUID();
       return db.transaction(async (tx) => {
@@ -151,7 +152,7 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
             attemptId,
             messageId: attemptId,
             sendResult: inFlight ? "unknown" : "submitted",
-            held,
+            held: prepaid ? "0" : held,
             cost: held,
             segments,
             inFlight,
@@ -303,7 +304,7 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       expect(new Set(accepted.map((a) => a.messageId)).size).toBe(1);
       expect(accepted.filter((a) => a.duplicate).length).toBe(1);
       await expect(accept("two")).rejects.toMatchObject({ status: 409 });
-      const portal = (body: string, gateway = "priority") =>
+      const portal = (body: string, gateway = "priority", due = new Date()) =>
         legacyQueue(
           account,
           {
@@ -317,17 +318,162 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
             gateway,
             consent: false,
           },
-          new Date(),
+          due,
         );
+      const scheduled = await portal(
+        "later",
+        "priority",
+        new Date(Date.now() + 3600000),
+      );
+      const scheduledState = await snapshot(f);
+      expect(scheduledState.wallet).toEqual({ balance: rate, reserved: rate });
+      expect(scheduledState.ledger).toHaveLength(1);
+      const [job] = await db
+        .select()
+        .from(tables.jobs)
+        .where(eq(tables.jobs.task, scheduled.id));
+      await db.transaction(async (tx) => {
+        await tx
+          .update(tables.jobs)
+          .set({ status: "Cancelled" })
+          .where(eq(tables.jobs.id, job.id));
+        await charging.releaseUnallocated(tx, job.id);
+      });
+      expect((await snapshot(f)).wallet).toEqual({
+        balance: rate,
+        reserved: "0.000000",
+      });
       await expect(portal("old preview", "test")).rejects.toThrow(
         /Test sends are disabled/,
       );
       await expect(portal("a".repeat(161))).rejects.toThrow(/160 characters/);
       await expect(portal("好".repeat(71))).rejects.toThrow(/Insufficient/);
-      expect((await snapshot(f)).wallet.reserved).toBe(rate);
+      expect((await snapshot(f)).wallet).toEqual({
+        balance: rate,
+        reserved: "0.000000",
+      });
       await portal("one");
-      expect((await snapshot(f)).wallet.reserved).toBe("0.246914");
+      const queued = await snapshot(f);
+      expect(queued.wallet).toEqual({
+        balance: "0.000000",
+        reserved: "0.000000",
+      });
+      expect(queued.ledger.map((b) => b.amount)).toEqual([rate, rate]);
       await expect(portal("one")).rejects.toThrow(/Insufficient/);
+    });
+
+    const pay = (f: Fixture) =>
+      db.transaction((tx) => charging.chargeJob(tx, f.job));
+    const paidAttempt = (f: Fixture, segments: number, inFlight = false) =>
+      attempt(f, segments, inFlight, new Date(), true);
+
+    it("debits pending sends once and refunds only failed segments at the original rate", async () => {
+      const f = await createFixture("1", 3);
+      await pay(f);
+      await pay(f);
+      const first = await paidAttempt(f, 1);
+      const second = await paidAttempt(f, 2);
+      const pending = await snapshot(f);
+      expect(pending.wallet).toEqual({
+        balance: "0.629629",
+        reserved: "0.000000",
+      });
+      expect(pending.ledger).toHaveLength(1);
+      expect(pending.task.cost).toBe("0.370371");
+      await db
+        .update(tables.usersTable)
+        .set({ smsRate: "0.50" })
+        .where(eq(tables.usersTable.id, f.owner));
+      expect(await settle(first, { outcome: "delivered" })).toBe("settled");
+      expect((await snapshot(f)).wallet).toEqual(pending.wallet);
+      const receipts = await Promise.all([
+        settle(second, { outcome: "failed" }),
+        settle(second, { outcome: "failed" }),
+      ]);
+      expect(receipts.sort()).toEqual(["duplicate", "settled"]);
+      expect(await settle(second, { outcome: "delivered" })).toBe("conflict");
+      const state = await snapshot(f);
+      expect(state.wallet).toEqual({
+        balance: "0.876543",
+        reserved: "0.000000",
+      });
+      expect(state.product.balance).toBe(state.wallet.balance);
+      expect(state.ledger.map((row) => [row.amount, row.messageCount])).toEqual(
+        [
+          ["0.370371", 3],
+          ["-0.246914", -2],
+        ],
+      );
+      expect(state.messages.map((row) => row.cost)).toEqual([rate, "0.000000"]);
+      expect(state.task).toMatchObject({
+        cost: rate,
+        deliveredCount: 1,
+        failedCount: 1,
+      });
+    });
+
+    it("returns cancelled credit exactly once before or after posting", async () => {
+      for (const posted of [false, true]) {
+        const f = await createFixture("1", 2);
+        if (posted) await pay(f);
+        const cancel = () =>
+          db.transaction((tx) => charging.releaseUnallocated(tx, f.job));
+        await Promise.all([cancel(), cancel()]);
+        const state = await snapshot(f);
+        expect(state.wallet).toEqual({
+          balance: "1.000000",
+          reserved: "0.000000",
+        });
+        expect(state.ledger).toHaveLength(posted ? 2 : 0);
+        expect(state.task.cost).toBe("0.000000");
+      }
+    });
+
+    it("keeps uncertain sends paid, refunds unsent work and reconciles failures once", async () => {
+      const f = await createFixture("1", 5);
+      await pay(f);
+      const rejected = await paidAttempt(f, 1, true);
+      expect(
+        await settle(rejected, {
+          outcome: "failed",
+          rejectedBeforeAcceptance: true,
+        }),
+      ).toBe("settled");
+      const unknown = await paidAttempt(f, 2, true);
+      await db
+        .update(tables.messageRecordsTable)
+        .set({ sendingAt: new Date() })
+        .where(eq(tables.messageRecordsTable.id, unknown));
+      await paidAttempt(f, 1, true);
+      await db.transaction((tx) => charging.interruptJob(tx, f.job));
+      const state = await snapshot(f);
+      expect(state.wallet).toEqual({
+        balance: "0.753086",
+        reserved: "0.000000",
+      });
+      expect(state.messages.map((m) => m.sendResult)).toEqual([
+        "failed",
+        "unknown",
+        "failed",
+      ]);
+      expect(state.task.cost).toBe("0.246914");
+      const update: Resolution = {
+        outcome: "failed",
+        admin: { id: f.owner, reference: "confirmed failure" },
+      };
+      await expect(
+        db.transaction(async (tx) => {
+          await charging.settleRecord(tx, unknown, update);
+          throw Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect(await snapshot(f)).toEqual(state);
+      expect(await settle(unknown, update)).toBe("settled");
+      expect(await settle(unknown, update)).toBe("duplicate");
+      const resolved = await snapshot(f);
+      expect(resolved.wallet.balance).toBe("1.000000");
+      expect(resolved.task.cost).toBe("0.000000");
+      expect(resolved.audit).toHaveLength(1);
     });
 
     it("admits only one concurrent reservation when funds cover exactly one", async () => {

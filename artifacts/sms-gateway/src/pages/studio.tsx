@@ -1137,14 +1137,16 @@ function Compose(p: Props) {
             <b>{messages.reduce((a, m) => a + m.info.segments, 0)}</b>
           </div>
           <div className="line">
-            {t("Estimated hold|预计冻结金额")} · {money(p.smsRate)}{" "}
+            {t("Estimated charge|预计费用")} · {money(p.smsRate)}{" "}
             {t("per segment|每段")}
             <b>{result.error ? "—" : money(cost)}</b>
           </div>
           {current.gateway !== "test" && (
             <small>
               {t(
-                "The amount is held when you confirm. Delivered SMS is charged once. Failed sends release the hold.|确认后冻结预计费用。送达后仅扣费一次，发送失败则解除冻结。",
+                later
+                  ? "Funds are reserved now and charged at dispatch. Failed messages are refunded.|现在预留费用，定时发送时扣费。发送失败自动退款。"
+                  : "Your balance is charged when you send. Failed messages are refunded automatically.|发送时立即扣费，发送失败自动退款。",
               )}
             </small>
           )}

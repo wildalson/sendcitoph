@@ -42,7 +42,9 @@ import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
   refreshTaskCounters,
+  prepaidRecord,
   reserveCredit,
+  chargeJob,
   allocateCredit,
   releaseUnallocated,
   settleRecord,
@@ -135,6 +137,7 @@ async function ledger(tx: Tx, w: Workspace) {
   const rows = await tx
     .select({
       record: messageRecordsTable,
+      prepaid: prepaidRecord,
       publicId: a2pRequests.id,
       task: tasksTable.name,
       body: tasksTable.messageContent,
@@ -152,16 +155,19 @@ async function ledger(tx: Tx, w: Workspace) {
       ),
     )
     .orderBy(desc(messageRecordsTable.id));
-  return rows.map(({ record, publicId, task, body, sender, detail }) => ({
-    publicId,
-    ...record,
-    task,
-    content: body,
-    sender,
-    gateway: "account",
-    estimate: record.cost,
-    ...detail,
-  }));
+  return rows.map(
+    ({ record, prepaid, publicId, task, body, sender, detail }) => ({
+      prepaid,
+      publicId,
+      ...record,
+      task,
+      content: body,
+      sender,
+      gateway: "account",
+      estimate: record.cost,
+      ...detail,
+    }),
+  );
 }
 // Never return the supplier's message ID or wholesale price from customer history or snapshots.
 function clientRecord(row: any) {
@@ -169,7 +175,7 @@ function clientRecord(row: any) {
     ...row,
     messageId: row.publicId ?? row.attemptId ?? "record-" + row.id,
     estimate: row.cost,
-    cost: row.sendResult === "delivered" ? row.cost : "0",
+    cost: row.prepaid || row.sendResult === "delivered" ? row.cost : "0",
   };
 }
 router.get("/studio", async (req, res) => {
@@ -378,6 +384,10 @@ async function enqueue(
     unallocated: credit.amount,
     data: { c, targets, flow, integration, appId },
   });
+  if (!simulated && due.getTime() <= Date.now()) {
+    await chargeJob(tx, key);
+    return { ...task, cost: credit.amount };
+  }
   return task;
 }
 export async function legacyQueue(user: User, c: Campaign, due: Date) {
@@ -1033,6 +1043,12 @@ async function submit(
         await response.body?.cancel();
         continue;
       }
+      // A definitive input rejection cannot have an accepted message ID.
+      // Keep timeouts, conflicts and ambiguous responses for reconciliation.
+      if ([400, 404, 405, 413, 415, 422].includes(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        throw new InputError("Provider rejected the submission");
+      }
       const data = (await response.json()) as { messageId?: string };
       if (
         !response.ok ||
@@ -1078,6 +1094,8 @@ async function dispatch(job: typeof jobs.$inferSelect) {
     integration?: boolean;
     appId?: string;
   };
+  // Switching environments must not simulate or retain payment for queued live traffic.
+  if (sandboxOnly && c.gateway !== "test") return "Failed";
   let failed = 0;
   for (const target of targets) {
     const [user] = await db
@@ -1131,7 +1149,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
     const attemptId = randomUUID();
     // Persist an uncertain outcome before any external I/O. No restart replays it.
     const record = await db.transaction(async (tx) => {
-      const held = await allocateCredit(tx, job.id, target.segments);
+      const cost = await allocateCredit(tx, job.id, target.segments);
       const [rec] = await tx
         .insert(messageRecordsTable)
         .values({
@@ -1141,8 +1159,8 @@ async function dispatch(job: typeof jobs.$inferSelect) {
           attemptId,
           messageId: attemptId,
           sendResult: "unknown",
-          held,
-          cost: held,
+          held: "0",
+          cost,
           segments: target.segments,
           inFlight: true,
         })
@@ -1158,6 +1176,7 @@ async function dispatch(job: typeof jobs.$inferSelect) {
     });
     let resultStatus: "unknown" | "submitted" | "failed" | "simulated" =
       "unknown";
+    let attempted = false;
     let messageId: string = attemptId,
       reason: string | null = null;
     try {
@@ -1184,8 +1203,8 @@ async function dispatch(job: typeof jobs.$inferSelect) {
         "Message segment count changed after scheduling",
       );
       check(
-        simulate || Number(record.held) > 0,
-        "Live traffic requires reserved credit",
+        simulate || Number(record.cost) > 0,
+        "Live traffic requires a paid job",
       );
       if (simulate) {
         resultStatus = "simulated";
@@ -1227,15 +1246,19 @@ async function dispatch(job: typeof jobs.$inferSelect) {
               .set({ sendingAt: new Date() })
               .where(eq(messageRecordsTable.id, record.id));
           });
+          attempted = true;
         });
         resultStatus = sent.status;
         messageId = sent.messageId;
       }
     } catch (e) {
       failed++;
-      if (e instanceof InputError || e instanceof GatewayError) {
+      if (!attempted || e instanceof InputError || e instanceof GatewayError) {
         resultStatus = "failed";
-        reason = e.message;
+        reason =
+          e instanceof InputError || e instanceof GatewayError
+            ? e.message
+            : "Unable to prepare provider submission";
       } else {
         resultStatus = "unknown";
         reason = "Confirm outcome with provider before retrying";
@@ -1248,27 +1271,8 @@ async function dispatch(job: typeof jobs.$inferSelect) {
           reason,
           rejectedBeforeAcceptance: true,
         });
-        if (settled !== "settled") throw Error("Unable to clear failed hold");
-      });
-    } else if (resultStatus === "simulated" && Number(record.held) > 0) {
-      // Sandbox mode can be enabled after a real, funded job was scheduled.
-      await db.transaction(async (tx) => {
-        await tx
-          .update(usersTable)
-          .set({
-            reservedBalance: sql`${usersTable.reservedBalance}-${record.held}::numeric`,
-          })
-          .where(eq(usersTable.id, job.owner));
-        await tx
-          .update(messageRecordsTable)
-          .set({
-            sendResult: "simulated",
-            inFlight: false,
-            held: "0",
-            cost: "0",
-            finishedAt: new Date(),
-          })
-          .where(eq(messageRecordsTable.id, record.id));
+        if (settled !== "settled")
+          throw Error("Unable to refund failed message");
       });
     } else {
       await db
@@ -1392,6 +1396,8 @@ export async function processQueue() {
           ),
         )
         .returning();
+      if (claimed && !sandboxOnly && Number(claimed.unallocated) > 0)
+        await chargeJob(tx, claimed.id);
       if (claimed)
         await tx
           .update(tasksTable)

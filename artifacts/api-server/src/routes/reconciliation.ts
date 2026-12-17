@@ -9,7 +9,7 @@ import {
   details,
 } from "@workspace/db";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { settleRecord } from "../lib/delivery-charging";
+import { prepaidRecord, settleRecord } from "../lib/delivery-charging";
 
 const router = Router();
 router.use("/admin/reconciliation", (req, res, next) => {
@@ -37,7 +37,8 @@ router.get("/admin/reconciliation", async (req, res) => {
       username: users.username,
       taskId: records.taskId,
       recipient: records.recipient,
-      amount: records.held,
+      prepaid: prepaidRecord,
+      amount: sql<string>`case when ${prepaidRecord} then ${records.cost} else ${records.held} end`,
       segments: records.segments,
       status: records.sendResult,
       messageId: sql<string>`coalesce(${a2pRequests.id},${records.attemptId},'record-'||${records.id}::text)`,

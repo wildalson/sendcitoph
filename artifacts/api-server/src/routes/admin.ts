@@ -22,6 +22,7 @@ import {
   revokeUserSessions,
   validNewPassword,
 } from "../lib/auth";
+import { prepaidRecord } from "../lib/delivery-charging";
 
 const router = Router();
 
@@ -92,7 +93,7 @@ router.get("/admin/stats", async (req, res) => {
     .where(
       and(
         eq(billingRecordsTable.type, "sms"),
-        sql`${billingRecordsTable.messageCount}>0`,
+        sql`${billingRecordsTable.messageCount}<>0`,
       ),
     );
 
@@ -116,7 +117,7 @@ router.get("/admin/stats", async (req, res) => {
     await db.execute(sql`
       with delivered as (
         select
-          ${billingRecordsTable.amount} as charged,
+          case when ${prepaidRecord} then ${messageRecordsTable.cost} else ${billingRecordsTable.amount} end as charged,
           case
             when ${messageRecordsTable.attemptId} is not null
               and ${details.gateway} not in ('', 'account', 'test')

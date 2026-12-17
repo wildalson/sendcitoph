@@ -414,13 +414,13 @@ export default function AdminClientDetail() {
                   >
                     <td className="px-4 py-2">
                       <span
-                        className={`px-1.5 py-0.5 rounded capitalize ${b.type === "recharge" ? "bg-green-500/10 text-green-700" : "bg-blue-500/10 text-blue-700"}`}
+                        className={`px-1.5 py-0.5 rounded capitalize ${b.type === "recharge" || b.amount < 0 ? "bg-green-500/10 text-green-700" : "bg-blue-500/10 text-blue-700"}`}
                       >
-                        {b.type === "recharge" ? "Top-up" : "Charge"}
+                        {b.type === "recharge" ? "Top-up" : b.amount < 0 ? "Refund" : "Charge"}
                       </span>
                     </td>
                     <td className="px-4 py-2 text-right font-mono">
-                      ₱{b.amount.toFixed(2)}
+                      {b.type === "sms" && b.amount > 0 ? "−" : "+"}₱{Math.abs(b.amount).toFixed(2)}
                     </td>
                     <td className="px-4 py-2 text-foreground">
                       {b.description}

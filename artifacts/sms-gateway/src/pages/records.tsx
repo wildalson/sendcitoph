@@ -293,8 +293,8 @@ export default function RecordsPage() {
       </form>
       <p className="text-xs text-muted-foreground">
         Filtered totals · Philippines time · {simulated.toLocaleString()}{" "}
-        simulated records. Held funds reduce your available PHP balance until
-        delivery is resolved. Operator names may be estimated from number
+        simulated records. Pending messages stay charged. Failed messages
+        receive an automatic refund. Operator names may be estimated from number
         prefixes.
         {data?.rate
           ? ` USD display at ₱${data.rate.toFixed(2)}/USD. The ledger uses PHP.`

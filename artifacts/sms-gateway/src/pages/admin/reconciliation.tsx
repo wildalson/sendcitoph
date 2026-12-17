@@ -30,6 +30,7 @@ interface Attempt {
   taskId: number;
   recipient: string;
   amount: string;
+  prepaid: boolean;
   segments: number;
   status: "unknown" | "submitted";
   messageId: string;
@@ -106,9 +107,8 @@ function ReviewAttempt({
         <DialogHeader>
           <DialogTitle>Reconcile delivery</DialogTitle>
           <DialogDescription>
-            Check the final delivery outcome with the supplier before settling
-            this hold. This action updates billing without sending another
-            message.
+            Confirm the final delivery outcome with the supplier. This action
+            updates billing without sending another message.
           </DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-md border bg-muted/30 p-3 text-sm [&_dt]:text-muted-foreground [&_dd]:break-all">
@@ -136,7 +136,7 @@ function ReviewAttempt({
           )}
           <dt>Provider reference</dt>
           <dd>{attempt.providerRef || "Unavailable"}</dd>
-          <dt>Amount held</dt>
+          <dt>{attempt.prepaid ? "Amount charged" : "Amount held"}</dt>
           <dd>
             PHP {heldAmount(attempt.amount)} · {attempt.segments}{" "}
             {attempt.segments === 1 ? "segment" : "segments"}
@@ -167,9 +167,10 @@ function ReviewAttempt({
                 className="mt-1 accent-primary"
               />
               <span>
-                <strong>Delivered</strong> — charge PHP{" "}
-                {heldAmount(attempt.amount)} to the client using the held
-                balance.
+                <strong>Delivered</strong> —{" "}
+                {attempt.prepaid
+                  ? "keep the existing charge."
+                  : `charge PHP ${heldAmount(attempt.amount)} from the held balance.`}
               </span>
             </label>
             <label className="flex items-start gap-2">
@@ -182,7 +183,8 @@ function ReviewAttempt({
                 className="mt-1 accent-primary"
               />
               <span>
-                <strong>Failed</strong> — release PHP{" "}
+                <strong>Failed</strong> —{" "}
+                {attempt.prepaid ? "refund" : "release"} PHP{" "}
                 {heldAmount(attempt.amount)} to the client’s available balance.
               </span>
             </label>
@@ -277,8 +279,8 @@ export default function AdminReconciliation() {
         <div>
           <h1 className="text-lg font-bold">Delivery reconciliation</h1>
           <p className="text-sm text-muted-foreground">
-            Review held charges for messages with an unknown outcome or a
-            delivery receipt pending for at least 24 hours.
+            Review charges for messages with an unknown outcome or a delivery
+            receipt pending for at least 24 hours.
           </p>
         </div>
         <Button
@@ -301,7 +303,7 @@ export default function AdminReconciliation() {
         </p>
       ) : !data ? (
         <p role="status" className="text-sm text-muted-foreground">
-          Loading held charges…
+          Loading charges…
         </p>
       ) : (
         <div className="overflow-hidden rounded-lg border bg-card">
@@ -313,7 +315,7 @@ export default function AdminReconciliation() {
                   "Message",
                   "Recipient",
                   "Status",
-                  "Held amount (PHP)",
+                  "Amount (PHP)",
                   "Created",
                   "Action",
                 ].map((label) => (
@@ -355,7 +357,7 @@ export default function AdminReconciliation() {
                     )}
                   </TableCell>
                   <TableCell className="whitespace-nowrap tabular-nums">
-                    {heldAmount(row.amount)}
+                    {heldAmount(row.amount)} {row.prepaid ? "charged" : "held"}
                     <div className="text-muted-foreground">
                       {row.segments}{" "}
                       {row.segments === 1 ? "segment" : "segments"}
@@ -363,7 +365,9 @@ export default function AdminReconciliation() {
                   </TableCell>
                   <TableCell>
                     <time dateTime={row.createdAt}>
-                      {new Date(row.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila" })}
+                      {new Date(row.createdAt).toLocaleString("en-PH", {
+                        timeZone: "Asia/Manila",
+                      })}
                     </time>
                   </TableCell>
                   <TableCell>
@@ -387,7 +391,7 @@ export default function AdminReconciliation() {
                     colSpan={7}
                     className="py-12 text-center text-muted-foreground"
                   >
-                    No holds require reconciliation.
+                    No messages require reconciliation.
                   </TableCell>
                 </TableRow>
               )}
@@ -396,7 +400,7 @@ export default function AdminReconciliation() {
           {pages && pages > 1 && (
             <div className="flex items-center justify-between gap-2 border-t p-3 text-xs">
               <span>
-                {data.total} holds · Page {data.page} of {pages}
+                {data.total} messages · Page {data.page} of {pages}
               </span>
               <div className="flex gap-1">
                 <Button
@@ -428,7 +432,7 @@ export default function AdminReconciliation() {
           onClose={() => setSelected(null)}
           onSettled={(outcome) => {
             setNotice(
-              `Message ${selected.messageId} marked ${outcome}. ${outcome === "delivered" ? "Client charge settled." : "Balance hold released."}`,
+              `Message ${selected.messageId} marked ${outcome}. ${outcome === "delivered" ? "Client charge confirmed." : selected.prepaid ? "Charge refunded." : "Balance hold released."}`,
             );
             setSelected(null);
             void queries.invalidateQueries({ queryKey: queueKey });
