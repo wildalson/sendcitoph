@@ -1,4 +1,4 @@
--- Apply once after client-self-service-migration.sql with workers stopped.
+-- Run after client-self-service-migration.sql with workers stopped, including on existing b2b-v1 databases.
 -- Re-running never resets balances or re-establishes released reservations.
 BEGIN;
 SET LOCAL lock_timeout = '10s';
@@ -48,4 +48,11 @@ BEGIN
  CREATE INDEX IF NOT EXISTS jobs_by_owner ON jobs(owner,status);
  INSERT INTO sendcito_migrations(version) VALUES ('b2b-v1');
 END $$;
+-- Applies to existing b2b-v1 installations too. Never re-seed revoked IPs.
+CREATE TABLE IF NOT EXISTS gateway_ip_allowlist (
+  id serial PRIMARY KEY,
+  destination text NOT NULL UNIQUE,
+  created_by integer REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 COMMIT;

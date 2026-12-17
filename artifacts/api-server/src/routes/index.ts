@@ -8,6 +8,7 @@ import recordsRouter from "./records";
 import billingRouter from "./billing";
 import dashboardRouter from "./dashboard";
 import adminRouter from "./admin";
+import gatewayIpsRouter from "./gateway-ips";
 import reconciliationRouter from "./reconciliation";
 import { requireAuth } from "../lib/auth";
 
@@ -29,6 +30,7 @@ router.use(recordsRouter);
 router.use(billingRouter);
 router.use(dashboardRouter);
 router.use(reconciliationRouter);
+router.use(gatewayIpsRouter);
 router.use(adminRouter);
 
 export default router;

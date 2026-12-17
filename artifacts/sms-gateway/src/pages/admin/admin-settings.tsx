@@ -116,6 +116,7 @@ export default function AdminSettings() {
       <nav className="flex flex-wrap gap-5 text-sm font-medium text-primary underline underline-offset-4">
         <Link href="/admin/clients">Client rates and balances</Link>
         <Link href="/admin/applications">API provisioning</Link>
+        <Link href="/admin/gateway-ips">Gateway IP whitelist</Link>
         <Link href="/admin/studio/gateways">Provider routes</Link>
         <Link href="/admin/reconciliation">Review uncertain sends</Link>
       </nav>

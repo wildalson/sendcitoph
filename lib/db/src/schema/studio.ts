@@ -110,3 +110,15 @@ export const inboundMessages = pgTable(
     uniqueIndex("orbit_inbound_provider").on(table.gateway, table.providerId),
   ],
 );
+
+// Global outbound approvals, separate from client workspaces and backups.
+export const gatewayIpAllowlist = pgTable("gateway_ip_allowlist", {
+  id: serial().primaryKey(),
+  destination: text().notNull().unique(),
+  createdBy: integer("created_by").references(() => usersTable.id, {
+    onDelete: "set null",
+  }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});

@@ -36,8 +36,11 @@ import {
   assignGatewaySender,
   GatewayError,
   providerRoute,
-  verifyHost,
 } from "../lib/provider-route";
+import {
+  approvedGatewayIps,
+  verifyOutboundGateway,
+} from "../lib/gateway-approvals";
 import { submitHttp } from "../lib/http-upstream";
 import { sendMessagesOverSmpp } from "../lib/smpp-client";
 import {
@@ -711,7 +714,11 @@ router.post("/studio", async (req, res) => {
           break;
         }
         case "Gateway": {
-          const g = providerRoute(data, w.gateways, sandboxOnly);
+          const approved =
+            !sandboxOnly && data?.enabled !== false
+              ? await approvedGatewayIps(tx)
+              : undefined;
+          const g = providerRoute(data, w.gateways, sandboxOnly, approved);
           const existing = w.saved.find((x) => x.id === g.id);
           const credentials = req.body.credentials;
           if (credentials)
@@ -1019,7 +1026,7 @@ async function submit(
         messageId: "test-" + randomUUID(),
         status: "simulated" as const,
       };
-    const endpoints = verifyHost(g);
+    const endpoints = await verifyOutboundGateway(g);
     const credentials = open(w.saved.find((x) => x.id === g.id)!.secret);
     const input = {
       recipient: m.recipient.replace(/^\+/, ""),
@@ -1256,9 +1263,11 @@ async function dispatch(job: typeof jobs.$inferSelect) {
       if (!attempted || e instanceof InputError || e instanceof GatewayError) {
         resultStatus = "failed";
         reason =
-          e instanceof InputError || e instanceof GatewayError
-            ? e.message
-            : "Unable to prepare provider submission";
+          e instanceof GatewayError
+            ? "Provider route is no longer approved"
+            : e instanceof InputError
+              ? e.message
+              : "Unable to prepare provider submission";
       } else {
         resultStatus = "unknown";
         reason = "Confirm outcome with provider before retrying";

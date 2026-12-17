@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { gatewayDestination, serverGatewayHosts } from "./gateway-ip";
 import {
   approvedForGateway,
   gatewaySchema,
@@ -86,20 +87,42 @@ function endpoints(g: Address) {
   return urls;
 }
 
-export function verifyHost(g: Gateway) {
-  const urls = endpoints(g);
-  const allowed = new Set(
-    (process.env.ORBIT_GATEWAY_HOSTS || "").split(",").map((s) => s.trim()),
+// Keep the existing server syntax, including bare hosts for HTTPS/443.
+function serverDestination(url: URL) {
+  return url.protocol === "http:" && !url.port ? url.host + ":80" : url.host;
+}
+
+function ipDestination(url: URL) {
+  return gatewayDestination(
+    url.hostname,
+    Number(url.port || (url.protocol === "https:" ? 443 : 80)),
   );
+}
+
+export function requiredGatewayIps(g: Gateway) {
+  const configured = serverGatewayHosts();
+  return endpoints(g).flatMap((url) => {
+    if (configured.has(serverDestination(url))) return [];
+    const key = ipDestination(url);
+    return key ? [key] : [];
+  });
+}
+
+export function verifyHost(g: Gateway, approved?: ReadonlySet<string>) {
+  const urls = endpoints(g);
+  const allowed = serverGatewayHosts();
   for (const url of urls) {
-    // A bare allowlist entry already means HTTPS on 443. It must never
-    // authorize an unencrypted request to the same host on port 80.
-    const destination =
-      url.protocol === "http:" && !url.port ? url.host + ":80" : url.host;
-    if (!allowed.has(destination))
-      throw new GatewayError(
-        "Allow " + destination + " on the server before enabling this route.",
-      );
+    const destination = serverDestination(url);
+    if (allowed.has(destination)) continue;
+    const ip = ipDestination(url);
+    if (ip && approved?.has(ip)) continue;
+    throw new GatewayError(
+      ip
+        ? "Add " +
+            ip +
+            " to Admin → Gateway IP whitelist before enabling this route."
+        : "Allow " + destination + " on the server before enabling this route.",
+    );
   }
   return urls;
 }
@@ -176,6 +199,7 @@ export function providerRoute(
   input: unknown,
   routes: Gateway[],
   sandboxOnly: boolean,
+  approved?: ReadonlySet<string>,
 ): Gateway {
   if (!input || typeof input !== "object")
     throw new GatewayError("Enter gateway settings.");
@@ -224,6 +248,6 @@ export function providerRoute(
   });
   // Preview saves are always paused. Live activation and every submission
   // independently require the exact server-approved destination.
-  if (g.enabled) verifyHost(g);
+  if (g.enabled) verifyHost(g, approved);
   return g;
 }
