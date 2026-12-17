@@ -1,3 +1,4 @@
+import { PhpAmountInput } from "./PhpAmountInput";
 import { pendingAdjustment, adjustClientWallet } from "./admin-client-wallet";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
@@ -213,19 +214,16 @@ export default function AdminClientDetail() {
                 <label htmlFor="client-sms-rate" className="block text-xs font-medium text-muted-foreground mb-1">
                   Client SMS rate (₱/segment)
                 </label>
-                <input
+                <PhpAmountInput
                   id="client-sms-rate"
-                  min="0"
-                  type="number"
-                  step="0.000001"
+                      label="SMS rate"
                   value={client.smsRate}
-                  onChange={(e) =>
+                  onValue={(amount) =>
                     setClient((c: any) => ({
                       ...c,
-                      smsRate: parseFloat(e.target.value) || 0,
+                      smsRate: parseFloat(amount) || 0,
                     }))
                   }
-                  className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
                 />
               </div>
               <div>
@@ -464,14 +462,13 @@ export default function AdminClientDetail() {
                 <label className="block text-xs font-medium text-muted-foreground mb-1">
                   Amount (₱) — positive to add, negative to deduct
                 </label>
-                <input
-                  type="number"
-                  step="0.0001"
+                <PhpAmountInput
+                  signed
+                  label="Balance adjustment"
                   disabled={balanceSaving}
                   value={balanceAmount}
-                  onChange={(e) => setBalanceAmount(e.target.value)}
+                  onValue={setBalanceAmount}
                   placeholder="e.g. 500 or -100"
-                  className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
                 />
               </div>
               <div>

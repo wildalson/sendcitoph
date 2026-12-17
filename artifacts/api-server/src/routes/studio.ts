@@ -112,7 +112,7 @@ async function workspace(tx: Tx, user: User) {
     priority: 100,
     enabled: true,
   };
-  gateways.push(base);
+  if (sandboxOnly) gateways.push(base);
   const products = await tx
     .select()
     .from(productsTable)
@@ -227,6 +227,7 @@ router.get("/studio", async (req, res) => {
         saved: undefined,
         admin,
         sandboxOnly,
+        smsRate: Number(user.smsRate),
         reportsAllowed: admin || permitted(user, "viewDeliveryReports"),
         clientName: user.username,
         state: admin
@@ -298,6 +299,7 @@ async function enqueue(
   key = c.id,
   integration = false,
   appId?: string,
+  expectedRate?: number,
 ) {
   check(
     user.status === "active" && permitted(user, "sendSms"),
@@ -306,6 +308,11 @@ async function enqueue(
   check(
     w.products.some((p) => p.id === c.product),
     "Choose a workspace",
+  );
+  // A stale browser must never turn a proposed simulation into a paid submission.
+  check(
+    sandboxOnly || (c.gateway !== "test" && !c.previewGateway),
+    "Test sends are disabled. Refresh and confirm a live message.",
   );
   if (!integration)
     c =
@@ -333,6 +340,12 @@ async function enqueue(
       "Insufficient available credit or missing retail rate",
     );
   }
+  check(
+    simulated ||
+      expectedRate === undefined ||
+      expectedRate === Number(credit.rate),
+    "Your SMS rate changed. Refresh to review the new price before sending.",
+  );
   const firstSender = result.messages[0]?.routes[0]?.sender;
   const taskSender =
     firstSender &&
@@ -785,7 +798,18 @@ router.post("/studio", async (req, res) => {
             !req.body.due || due.getTime() > Date.now(),
             "Choose a future time",
           );
-          await enqueue(tx, user, w, c, due);
+          await enqueue(
+            tx,
+            user,
+            w,
+            c,
+            due,
+            "",
+            c.id,
+            false,
+            undefined,
+            req.body.expectedRate,
+          );
           state.drafts = state.drafts.filter((d) => d.id !== c.id);
           break;
         }

@@ -1,3 +1,4 @@
+import { PhpAmountInput } from "./PhpAmountInput";
 import { pendingAdjustment, adjustClientWallet } from "./admin-client-wallet";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
@@ -385,34 +386,30 @@ export default function AdminClients() {
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
                       SMS rate (₱/segment)
                     </label>
-                    <input
-                      type="number"
-                      step="0.000001"
+                    <PhpAmountInput
+                      label="SMS rate"
                       value={form.smsRate}
-                      onChange={(e) =>
+                      onValue={(amount) =>
                         setForm((f) => ({
                           ...f,
-                          smsRate: parseFloat(e.target.value) || 0,
+                          smsRate: parseFloat(amount) || 0,
                         }))
                       }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
                       Initial Balance (₱)
                     </label>
-                    <input
-                      type="number"
-                      step="1"
+                    <PhpAmountInput
+                      label="Opening balance"
                       value={form.balance}
-                      onChange={(e) =>
+                      onValue={(amount) =>
                         setForm((f) => ({
                           ...f,
-                          balance: parseFloat(e.target.value) || 0,
+                          balance: parseFloat(amount) || 0,
                         }))
                       }
-                      className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
                     />
                   </div>
                 </div>
@@ -499,14 +496,13 @@ export default function AdminClients() {
                 <label className="block text-xs font-medium text-muted-foreground mb-1">
                   Amount (₱) — positive to add, negative to deduct
                 </label>
-                <input
-                  type="number"
-                  step="0.0001"
+                <PhpAmountInput
+                  signed
+                  label="Balance adjustment"
                   disabled={balanceSaving}
                   value={balanceAmount}
-                  onChange={(e) => setBalanceAmount(e.target.value)}
+                  onValue={setBalanceAmount}
                   placeholder="e.g. 500 or -100"
-                  className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
                 />
               </div>
               <div>

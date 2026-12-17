@@ -137,7 +137,10 @@ export function assignGatewaySender(
   const today = new Date().toLocaleDateString("sv-SE", {
     timeZone: state.timezone,
   });
-  const existing = state.senders.find((s) => s.name === sender);
+  // Each route has its own approval. A global approval also covers this route.
+  const existing = state.senders.find(
+    (s) => s.name === sender && (!s.gateway || s.gateway === gateway.id),
+  );
   let senders = state.senders;
   if (sender && existing && !approvedForGateway(existing, gateway, today))
     throw new GatewayError(

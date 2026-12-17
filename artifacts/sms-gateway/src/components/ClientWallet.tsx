@@ -24,7 +24,13 @@ export function useClientSummary(enabled = true) {
     query: {
       queryKey: getGetDashboardSummaryQueryKey(),
       enabled,
-      refetchInterval: 30_000,
+      refetchInterval: (query) =>
+        Number(
+          (query.state.data as ClientSummary | undefined)?.wallet
+            ?.reservedBalance,
+        ) > 0
+          ? 5_000
+          : 15_000,
     },
   });
 }

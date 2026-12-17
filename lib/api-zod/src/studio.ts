@@ -196,7 +196,7 @@ export function approvedForGateway(
 // An explicit selection stays pinned. Only the server can supply the sender.
 export function managedCampaign(
   campaign: Campaign,
-  gateways: Gateway[],
+  _gateways: Gateway[],
   sandboxOnly: boolean,
 ): Campaign {
   const selected =
@@ -205,16 +205,12 @@ export function managedCampaign(
       : ["", "priority", "account", "cheapest"].includes(campaign.gateway)
         ? undefined
         : campaign.gateway;
-  const sandbox =
-    sandboxOnly ||
-    (!selected &&
-      !gateways.some((gateway) => gateway.enabled && gateway.id !== "test"));
   return {
     ...campaign,
-    gateway: sandbox ? "test" : (selected ?? "priority"),
-    previewGateway: sandbox ? selected : undefined,
+    gateway: sandboxOnly ? "test" : (selected ?? "priority"),
+    previewGateway: sandboxOnly ? selected : undefined,
     sender: "",
-    consent: sandbox,
+    consent: sandboxOnly,
   };
 }
 
@@ -225,7 +221,7 @@ export function plan(
   at = new Date(),
 ) {
   // A preview can use a saved route's coverage and SID, but remains a
-  // zero-cost test job even after the workspace switches to live sending.
+  // test job even after the workspace switches to live sending.
   const preview = c.gateway === "test" ? c.previewGateway : undefined;
   const requested = preview || c.gateway;
   const pinned = !["test", "priority", "cheapest"].includes(requested);
@@ -286,7 +282,10 @@ export function plan(
         sender:
           c.sender ||
           g.sender ||
-          (simulated.length === 1 ? simulated[0].name : ""),
+          (simulated.length &&
+          simulated.every((s) => s.name === simulated[0].name)
+            ? simulated[0].name
+            : ""),
         price:
           state.rates.find((r) => r.country === country && r.gateway === g.id)
             ?.rate ?? g.rate,
@@ -317,18 +316,20 @@ export function plan(
   const error =
     pinned && !candidates.length
       ? "This gateway is no longer available. Choose another gateway."
-      : tooLong
-        ? "SMS content must be 160 characters or fewer after personalization."
-        : invalid
-          ? "Check invalid phone numbers"
-          : !messages.length
-            ? "No eligible recipients"
-            : messages.some(
-                  (m) => !m.content.trim() || m.content.includes("{{"),
-                )
-              ? "Complete the message and missing contact fields"
-              : messages.some((m) => !m.routes.length)
-                ? "Check gateway coverage, sender approval and message length"
-                : "";
+      : requested !== "test" && !candidates.length
+        ? "No active gateway. Contact your administrator."
+        : tooLong
+          ? "SMS content must be 160 characters or fewer after personalization."
+          : invalid
+            ? "Check invalid phone numbers"
+            : !messages.length
+              ? "No eligible recipients"
+              : messages.some(
+                    (m) => !m.content.trim() || m.content.includes("{{"),
+                  )
+                ? "Complete the message and missing contact fields"
+                : messages.some((m) => !m.routes.length)
+                  ? "Check gateway coverage, sender approval and message length"
+                  : "";
   return { messages, excluded, invalid, error };
 }

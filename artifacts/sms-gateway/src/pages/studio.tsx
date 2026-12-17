@@ -104,6 +104,7 @@ type Data = {
   logins: { createdAt: string; ipAddress: string; success: boolean }[];
   admin: boolean;
   sandboxOnly: boolean;
+  smsRate: number;
   assignedSenders: State["senders"];
   clientName: string;
   reportsAllowed: boolean;
@@ -138,8 +139,11 @@ const blank = (product = 0): Campaign => ({
   lists: [],
   consent: false,
 });
-const gatewayName = (p: Data, id: string) =>
-  p.gateways.find((g) => g.id === id)?.name ?? id;
+const gatewayName = (p: Data, id: string) => {
+  const g = p.gateways.find((g) => g.id === id);
+  if (!g || !p.admin || g.id === "test") return g?.name ?? id;
+  return g.clientLabel || `Gateway ${g.priority} · ${g.name}`;
+};
 const sum = (rows: RecordRow[]) =>
   rows.reduce((a, r) => a + Number(r.estimate), 0);
 const segments = (rows: RecordRow[]) =>
@@ -803,9 +807,7 @@ function Compose(p: Props) {
   const cost = messages.reduce(
     (total, message) =>
       total +
-      (current.gateway === "test"
-        ? 0
-        : (account?.smsRate ?? 0) * message.info.segments),
+      (current.gateway === "test" ? 0 : p.smsRate * message.info.segments),
     0,
   );
   async function queue() {
@@ -840,6 +842,7 @@ function Compose(p: Props) {
     if (
       await p.act("Queue", {
         data: current,
+        expectedRate: p.smsRate,
         due: due?.toISOString() ?? null,
       })
     )
@@ -906,7 +909,9 @@ function Compose(p: Props) {
                   {t(
                     choices.length
                       ? "Automatic|自动选择"
-                      : "Simulation only|仅模拟发送",
+                      : p.sandboxOnly
+                        ? "Simulation only|仅模拟发送"
+                        : "No active gateway|暂无可用网关",
                   )}
                 </option>
                 {unavailable && (
@@ -1132,9 +1137,17 @@ function Compose(p: Props) {
             <b>{messages.reduce((a, m) => a + m.info.segments, 0)}</b>
           </div>
           <div className="line">
-            {t("Estimated hold · PHP per segment|预计冻结金额 · 按短信段计费")}
+            {t("Estimated hold|预计冻结金额")} · {money(p.smsRate)}{" "}
+            {t("per segment|每段")}
             <b>{result.error ? "—" : money(cost)}</b>
           </div>
+          {current.gateway !== "test" && (
+            <small>
+              {t(
+                "The amount is held when you confirm. Delivered SMS is charged once. Failed sends release the hold.|确认后冻结预计费用。送达后仅扣费一次，发送失败则解除冻结。",
+              )}
+            </small>
+          )}
           {later && (
             <div
               className="row rounded-lg bg-violet-50 px-3 py-2.5 text-violet-800"
@@ -2102,7 +2115,9 @@ function Dashboard(p: Props) {
                 <h2>{t("Create your first campaign|创建首个活动")}</h2>
                 <small>
                   {t(
-                    "Sandbox simulations use no carrier credits.|沙盒模拟不会消耗运营商额度。",
+                    p.sandboxOnly
+                      ? "Sandbox simulations use no carrier credits.|沙盒模拟不会消耗运营商额度。"
+                      : "Choose an active gateway and review your estimated charge.|选择可用网关并查看预计费用。",
                   )}
                 </small>
               </div>
@@ -2119,7 +2134,9 @@ function Dashboard(p: Props) {
   );
 }
 function liveOptions(p: Props): [string, string][] {
-  return p.gateways.filter((g) => g.id !== "test").map((g) => [g.id, g.name]);
+  return p.gateways
+    .filter((g) => g.id !== "test")
+    .map((g) => [g.id, gatewayName(p, g.id)]);
 }
 function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
   const { t } = p;
@@ -2344,10 +2361,28 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
   const approved = state.senders.filter((s) =>
     approvedForGateway(s, gateway, today),
   );
+  const otherSids = unique(
+    state.senders
+      .filter(
+        (s) =>
+          s.gateway &&
+          s.gateway !== gateway.id &&
+          s.status === "Approved" &&
+          (!s.expiry || s.expiry >= today),
+      )
+      .map((s) => s.name),
+  ).filter(
+    (name) =>
+      !state.senders.some(
+        (s) => s.name === name && (!s.gateway || s.gateway === gateway.id),
+      ),
+  );
   const [choice, setChoice] = useState(gateway.sender);
   const stale =
     !!gateway.sender && !approved.some((s) => s.name === gateway.sender);
   const create = choice === "__new__";
+  const reuse = choice.startsWith("__approve__");
+  const needsConfirmation = create || reuse;
   return (
     <Editor
       title="Assign Sender ID (SID)|分配发送方 ID"
@@ -2356,8 +2391,12 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
           data: {
             id: gateway.id,
             clientLabel: values.clientLabel.trim(),
-            sender: create ? values.newSender.trim() : choice,
-            confirmApproved: create && form.has("approved"),
+            sender: create
+              ? values.newSender.trim()
+              : reuse
+                ? choice.slice("__approve__".length)
+                : choice,
+            confirmApproved: needsConfirmation && form.has("approved"),
           },
         });
       }}
@@ -2392,31 +2431,36 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
               {s.name}
             </option>
           ))}
+          {otherSids.map((name) => (
+            <option key={name} value={"__approve__" + name}>
+              {name} · {t("Approve for this gateway|为此网关确认审批")}
+            </option>
+          ))}
           <option value="__new__">
             {t("+ Add approved SID|+ 添加已获批的发送方 ID")}
           </option>
         </select>
       </label>
       {create && (
-        <>
-          <label>
-            {t(
-              "Brand (3–11 characters) or phone number|品牌（3–11 个字符）或号码",
-            )}
-            <input
-              name="newSender"
-              required
-              maxLength={16}
-              pattern="(?=[a-zA-Z0-9 ]*[a-zA-Z])[a-zA-Z0-9 ]{3,11}|[+]?[0-9]{3,15}"
-            />
-          </label>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" name="approved" required />
-            {t(
-              "I confirm the aggregator approved this SID for this gateway.|我确认聚合商已批准此网关使用该发送方 ID。",
-            )}
-          </label>
-        </>
+        <label>
+          {t(
+            "Brand (3–11 characters) or phone number|品牌（3–11 个字符）或号码",
+          )}
+          <input
+            name="newSender"
+            required
+            maxLength={16}
+            pattern="(?=[a-zA-Z0-9 ]*[a-zA-Z])[a-zA-Z0-9 ]{3,11}|[+]?[0-9]{3,15}"
+          />
+        </label>
+      )}
+      {needsConfirmation && (
+        <label key={choice} className="flex items-center gap-2">
+          <input type="checkbox" name="approved" required />
+          {t(
+            "I confirm the aggregator approved this SID for this gateway.|我确认聚合商已批准此网关使用该发送方 ID。",
+          )}
+        </label>
       )}
       <small>
         {t(
@@ -2439,8 +2483,19 @@ function Connections(p: Props) {
       <Editor
         title="Sender ID|发送方"
         submit={(v) => {
-          if (state.senders.some((r) => r !== row && r.name === v.name.trim()))
-            return p.notice("Sender already exists");
+          if (
+            state.senders.some(
+              (r) =>
+                r !== row &&
+                r.name === v.name.trim() &&
+                (!r.gateway || !v.gateway || r.gateway === v.gateway),
+            )
+          )
+            return p.notice(
+              t(
+                "This SID already has an approval record for that gateway.|此网关已有该发送方 ID 的审批记录。",
+              ),
+            );
           p.save({
             senders: [
               ...state.senders.filter((r) => r !== row),

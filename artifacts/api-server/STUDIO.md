@@ -23,11 +23,11 @@ Operators use the admin console to manage client access, balances, routes, Sende
 - Keep TLS on for SMPP when available. Plain HTTP and SMPP without TLS send credentials and messages unencrypted. Use them only over a protected private connection with a provider that explicitly requires them.
 - The server tries backups in order on connection failure. It stops after an explicit rejection or an uncertain submission. Check provider records before retrying an uncertain outcome. Operator edits are recorded on the client’s activity history.
 
-In the **SID** column, select **Set SID** or click the existing SID. Give the gateway an optional client-facing name, then choose an approved Sender ID or keep the aggregator default. Use **Add approved SID** only after confirming the aggregator approved it for that gateway. Manage the approval's coverage or expiry in **Manage Sender IDs**.
+In the **SID** column, select **Set SID** or click the existing SID. Give the gateway an optional client-facing name, then choose an approved Sender ID or keep the aggregator default. Use **Add approved SID** only after confirming the aggregator approved it for that gateway. If the same SID is approved for two gateways, confirm the approval separately on each gateway. Manage the approval's coverage or expiry in **Manage Sender IDs**.
 
 In Compose, clients can keep **Automatic** routing or select a gateway assigned to their account. The Sender ID is read-only. A specific gateway stays selected for drafts and scheduled messages. If that gateway becomes unavailable, the send fails without switching to a different gateway. The gateway's own backup hosts remain available. Sandbox clients can simulate a saved gateway without a provider submission or charge.
 
-Live SMS requires subscribed audience contacts. To run a test environment that never sends live SMS, set `ORBIT_SANDBOX_ONLY=true` on the API. The permissions on the client account control sending, bulk sending, contact imports, automation, delivery reports, exports and Sender ID access.
+Live SMS requires subscribed audience contacts and an active gateway. With no active gateway, live sending is blocked. The wallet reserves the client rate per segment when a send is queued. Confirmed delivery converts the reservation into a charge. Failed delivery releases the reservation. To run a test environment that never sends live SMS, set `ORBIT_SANDBOX_ONLY=true` on the API. The permissions on the client account control sending, bulk sending, contact imports, automation, delivery reports, exports and Sender ID access.
 
 ## Sending messages
 

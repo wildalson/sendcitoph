@@ -225,70 +225,64 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
         })
         .where(eq(tables.usersTable.id, f.owner))
         .returning();
-      await db
-        .insert(tables.a2pAccounts)
-        .values({
-          owner: f.owner,
-          product: f.product,
-          systemId: appId,
-          httpHash: "test-hash",
-          smppHash: "unavailable",
-          accountType: "HTTP",
-          enabled: true,
-          tps: 10,
-        });
-      await db
-        .insert(tables.studio)
-        .values({
-          owner: f.owner,
-          revision: 0,
-          data: {
-            senders: [
-              {
-                name: "ApprovedID",
-                status: "Approved",
-                gateway,
-                countries: "ALL",
-                expiry: "",
-                reference: "",
-                notes: "",
-              },
-            ],
-            contacts: [
-              {
-                phone: number,
-                firstName: "",
-                lastName: "",
-                company: "",
-                city: "",
-                custom1: "",
-                tags: "",
-                lists: [],
-                consent: "Subscribed",
-              },
-            ],
-          },
-        });
+      await db.insert(tables.a2pAccounts).values({
+        owner: f.owner,
+        product: f.product,
+        systemId: appId,
+        httpHash: "test-hash",
+        smppHash: "unavailable",
+        accountType: "HTTP",
+        enabled: true,
+        tps: 10,
+      });
+      await db.insert(tables.studio).values({
+        owner: f.owner,
+        revision: 0,
+        data: {
+          senders: [
+            {
+              name: "ApprovedID",
+              status: "Approved",
+              gateway,
+              countries: "ALL",
+              expiry: "",
+              reference: "",
+              notes: "",
+            },
+          ],
+          contacts: [
+            {
+              phone: number,
+              firstName: "",
+              lastName: "",
+              company: "",
+              city: "",
+              custom1: "",
+              tags: "",
+              lists: [],
+              consent: "Subscribed",
+            },
+          ],
+        },
+      });
       // Admission only. This fixture never starts a queue or contacts a provider.
-      await db
-        .insert(tables.connections)
-        .values({
+      await db.insert(tables.connections).values({
+        id: gateway,
+        owner: f.owner,
+        secret: "not-usable",
+        data: {
           id: gateway,
-          owner: f.owner,
-          secret: "not-usable",
-          data: {
-            id: gateway,
-            name: "fixture",
-            protocol: "HTTPS",
-            host: "https://example.invalid/sms",
-            port: 443,
-            countries: "ALL",
-            priority: 1,
-            rate: 0.05,
-            enabled: true,
-            sender: "",
-          },
-        });
+          name: "fixture",
+          protocol: "HTTPS",
+          host: "https://example.invalid/sms",
+          port: 443,
+          countries: "ALL",
+          priority: 1,
+          rate: 0.05,
+          enabled: true,
+          sender: "",
+        },
+      });
       const accept = (body: string, sender = "ApprovedID") =>
         queueA2p(
           f.owner,
@@ -309,7 +303,7 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       expect(new Set(accepted.map((a) => a.messageId)).size).toBe(1);
       expect(accepted.filter((a) => a.duplicate).length).toBe(1);
       await expect(accept("two")).rejects.toMatchObject({ status: 409 });
-      const portal = (body: string) =>
+      const portal = (body: string, gateway = "priority") =>
         legacyQueue(
           account,
           {
@@ -320,11 +314,14 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
             body,
             numbers: number,
             lists: [],
-            gateway: "test",
+            gateway,
             consent: false,
           },
           new Date(),
         );
+      await expect(portal("old preview", "test")).rejects.toThrow(
+        /Test sends are disabled/,
+      );
       await expect(portal("a".repeat(161))).rejects.toThrow(/160 characters/);
       await expect(portal("好".repeat(71))).rejects.toThrow(/Insufficient/);
       expect((await snapshot(f)).wallet.reserved).toBe(rate);

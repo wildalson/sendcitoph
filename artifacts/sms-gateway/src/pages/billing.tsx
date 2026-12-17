@@ -4,6 +4,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useState } from "react";
 import {
   useListBilling,
+  getListBillingQueryKey,
+  getGetBillingSummaryQueryKey,
   useGetBillingSummary,
   useListProducts,
   type BillingRecord,
@@ -106,8 +108,18 @@ export default function BillingPage() {
   const params = { page, pageSize, productId };
   const { data, isLoading, isError } = useListBilling<
     Omit<BillingListResponse, "data"> & { data: LedgerEntry[] }
-  >(params);
-  const { data: summary } = useGetBillingSummary<ClientBillingSummary>();
+  >(params, {
+    query: {
+      queryKey: getListBillingQueryKey(params),
+      refetchInterval: 15_000,
+    },
+  });
+  const { data: summary } = useGetBillingSummary<ClientBillingSummary>({
+    query: {
+      queryKey: getGetBillingSummaryQueryKey(),
+      refetchInterval: 15_000,
+    },
+  });
   const wallet = useClientSummary();
   const { data: products } = useListProducts();
   const totalPages = data ? Math.ceil(data.total / pageSize) : 1;

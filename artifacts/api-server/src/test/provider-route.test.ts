@@ -124,14 +124,32 @@ describe("client gateway selection", () => {
       status: "Approved",
       countries: "PH",
     });
-    expect(() =>
-      assignGatewaySender(routes, owner, {
-        ...settings,
-        id: first.id,
-        clientLabel: "Other",
-        confirmApproved: true,
-      }),
-    ).toThrow(/approval/);
+    const other = { ...settings, id: first.id, clientLabel: "Other" };
+    expect(() => assignGatewaySender(routes, owner, other)).toThrow(/Confirm/);
+    const both = assignGatewaySender(routes, owner, {
+      ...other,
+      confirmApproved: true,
+    });
+    expect(both.senders.map((s) => s.gateway)).toEqual([second.id, first.id]);
+    expect(both.senders[0]).toEqual(owner.senders[0]);
+    const updated = [both.gateway, assigned.gateway];
+    const approvals = { ...owner, senders: both.senders };
+    expect(assignGatewaySender(updated, approvals, other).senders).toHaveLength(
+      2,
+    );
+    for (const gateway of updated) {
+      const pick = managedCampaign(
+        { ...message, gateway: gateway.id },
+        updated,
+        false,
+      );
+      expect(plan(pick, approvals, updated).error).toBe("");
+      const revoked = {
+        ...approvals,
+        senders: approvals.senders.filter((s) => s.gateway !== gateway.id),
+      };
+      expect(plan(pick, revoked, updated).error).toMatch(/approval/);
+    }
     expect(() => assignGatewaySender([first], owner, settings)).toThrow(
       /assigned/,
     );
@@ -198,6 +216,18 @@ describe("client gateway selection", () => {
       );
       expect(plan(queued, owner, changed).messages[0].routes).toHaveLength(0);
     }
+  });
+
+  it("blocks production without a live route instead of simulating or charging", () => {
+    const paused = routes.map((g) => ({ ...g, enabled: false }));
+    const current = managedCampaign(
+      { ...message, gateway: "priority" },
+      paused,
+      false,
+    );
+    expect(current.gateway).toBe("priority");
+    expect(current.consent).toBe(false);
+    expect(plan(current, owner, paused).error).toMatch(/No active gateway/);
   });
 
   it("keeps a selection in preview without enabling the supplier route", () => {
