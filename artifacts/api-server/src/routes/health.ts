@@ -7,8 +7,8 @@ const router: IRouter = Router();
 export const schemaReadinessQuery = {
   text: `SELECT 1 FROM sendcito_migrations WHERE version = 'b2b-v1'
     AND NOT EXISTS (
-      SELECT users.reserved_balance, jobs.unit_rate, billing_records.message_record_id
-      FROM users CROSS JOIN jobs CROSS JOIN billing_records WHERE FALSE
+      SELECT users.reserved_balance, jobs.unit_rate, billing_records.message_record_id, gateway_ip_allowlist.destination
+      FROM users CROSS JOIN jobs CROSS JOIN billing_records CROSS JOIN gateway_ip_allowlist WHERE FALSE
     )`,
   query_timeout: 2_000,
 };

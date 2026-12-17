@@ -26,7 +26,7 @@ PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 \
   -f lib/db/bootstrap.sql -f lib/db/b2b-migration.sql
 ```
 
-For an existing pilot database with the client self-service migration applied, apply only the B2B migration.
+For an existing database with the client self-service migration applied, run the updated B2B migration before starting this release, even if the database already has the `b2b-v1` marker. The script adds the gateway IP whitelist without resetting balances or existing approvals.
 
 ```sh
 PGSERVICE=sendcitoph-stage psql -X -v ON_ERROR_STOP=1 -f lib/db/b2b-migration.sql
@@ -60,8 +60,14 @@ Sign in and configure MFA before onboarding customers. The script does not inser
 2. Install Nginx and an ACME client. Make the ACME challenge directory reachable over HTTP, issue the certificate for the real domain, then enable the TLS block in `nginx/sendcitoph.conf.example`. Replace the example domain and certificate and release paths. Run `sudo nginx -t` before reloading.
 3. Create an unprivileged service account such as `sendcitoph`. Give it read access to the built API and any SMPP certificate files. Use a root-owned `/etc/sendcitoph/api.env` with mode 0600 and populate it from `api.env.example`. Set `HOST=127.0.0.1`, `PORT=8080`, and `ALLOWED_ORIGINS` to the exact HTTPS portal origin. Use only the local Nginx proxy for the API.
 4. Use `systemd/sendcitoph-api.service.example` as `/etc/systemd/system/sendcitoph-api.service`, with the correct Node binary, account and installed paths. Run `sudo systemctl daemon-reload`, `sudo systemctl enable --now sendcitoph-api`, and `sudo journalctl -u sendcitoph-api -n 100 --no-pager` to check startup.
-5. List every primary and backup destination in `ORBIT_GATEWAY_HOSTS` before activating a route. Use the host for standard HTTPS and include the port for SMPP, HTTP and nonstandard HTTPS. Confirm the transport, port and API contract with the aggregator. Preview saves stay paused and do not contact the aggregator.
+5. Confirm the transport, address and port with the aggregator. Approve each primary and backup public IP and port in **Admin → Gateway IP whitelist** before enabling a route. For DNS names and operator-managed exceptions, set `ORBIT_GATEWAY_HOSTS` on the server. Use a bare host for HTTPS on 443 and include the port for SMPP, HTTP and other HTTPS ports. Server entries stay in effect until removed from the configuration. Preview saves stay paused and do not contact the aggregator.
 6. Enable `ORBIT_A2P_ENABLED=true` when you are ready for customer HTTP API access. To provision TLS SMPP ingress, configure the optional port and TLS key/cert in the environment file and allow that port only to approved client IP ranges. Keep the SMPP endpoint separate from HTTPS. Test certificate renewal and configure a service restart or reload process for newly issued SMPP files.
+
+### Manage outgoing gateway connections
+
+An admin can paste an IPv4 address and port together or use `[IPv6]:port`. The list applies across all client workspaces. Admin changes take effect without restarting the API. Check scheduled messages and pending delivery reports before removing an approval. Subsequent sends and SMPP report checks require every destination on a route to remain approved. The route switch can remain enabled even when the next connection will be blocked.
+
+Approval does not activate a route or change firewall rules. Ask the aggregator separately to allow the server’s public outbound IP if required. For incoming client connections, use the IP restrictions under **Client API Provisioning**.
 
 ### Replace an existing HTTPS portal
 

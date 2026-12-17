@@ -2305,6 +2305,16 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
               </label>
             )}
           </div>
+          {p.admin && (
+            <a
+              className="inline-block mt-2 text-sm underline"
+              href="/admin/gateway-ips"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {t("Manage gateway IP whitelist in a new tab|在新标签页管理网关 IP 白名单")}
+            </a>
+          )}
           <small id="gateway-host-hint" className="block mt-1.5">
             {t(
               smpp
@@ -2629,6 +2639,11 @@ function Connections(p: Props) {
         )}
       </div>
       <div className="line">
+        {p.admin && (
+          <Link href="/admin/gateway-ips">
+            {t("Gateway IP whitelist|网关 IP 白名单")}
+          </Link>
+        )}
         <Link href={p.to("senders")}>{t("Manage Sender IDs|管理发送方")}</Link>
         <button onClick={() => gateway()}>
           + {t("Provider route|供应商路由")}
@@ -2719,6 +2734,11 @@ function ClientWorkspacePicker({ page }: { page: string }) {
   return (
     <article className="stack">
       <h2>{t("Client workspace|客户工作区")}</h2>
+      {page === "gateways" && (
+        <Link href="/admin/gateway-ips">
+          {t("Manage gateway IP whitelist|管理网关 IP 白名单")}
+        </Link>
+      )}
       <label>
         {t("Select a client|选择客户")}
         <select value={selected} onChange={(e) => select(e.target.value)}>

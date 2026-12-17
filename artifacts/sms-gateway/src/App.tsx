@@ -29,6 +29,7 @@ const AdminClientDetail = lazy(
 const AdminChannels = lazy(() => import("@/pages/admin/admin-channels"));
 const AdminLogs = lazy(() => import("@/pages/admin/admin-logs"));
 const AdminReconciliation = lazy(() => import("@/pages/admin/reconciliation"));
+const GatewayIps = lazy(() => import("@/pages/admin/gateway-ips"));
 const AdminSettings = lazy(() => import("@/pages/admin/admin-settings"));
 const ApiDocs = lazy(() => import("@/pages/api-docs"));
 const AdminApiDocs = lazy(() => import("@/pages/admin/api-docs"));
@@ -163,6 +164,10 @@ function Router() {
       <Route
         path="/admin/logs"
         component={() => <AdminRoute component={AdminLogs} />}
+      />
+      <Route
+        path="/admin/gateway-ips"
+        component={() => <AdminRoute component={GatewayIps} />}
       />
       <Route
         path="/admin/settings"
