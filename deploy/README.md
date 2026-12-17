@@ -71,6 +71,12 @@ For an IP address, use the IP in place of `sms.example.com` in the server names,
 
 Enable only one site for the public address. Test the configuration with `nginx -t` before reloading Nginx. Check HTTPS, `/healthz`, `/login`, and the old `/client/` and `/admin/` bookmarks. To roll back, restore the old site and the previous API origin, restart the affected services and recheck readiness.
 
+### Promote the private preview worker to live delivery
+
+Check the network policy of the **API service itself** before opening traffic. A preview worker running with `IPAddressDeny=any` and `IPAddressAllow=localhost` cannot reach an external gateway, even when a connection from SSH works. For the preview layout with local PostgreSQL and local DNS resolution, install [the production override](systemd/40-production-gateways.conf) as `/etc/systemd/system/sendcitoph-api.service.d/40-production-gateways.conf`. It permits public destinations and keeps private and link-local networks blocked. Check any private database, resolver or VPN dependencies before applying this profile. Keep the API on loopback. Leave standalone previews isolated.
+
+Drain in-flight jobs, run `systemctl daemon-reload` and restart `sendcitoph-api`. Confirm the API is ready and inspect `systemctl show sendcitoph-api -p IPAddressAllow -p IPAddressDeny`. Verify a bind and unbind with the service account under the same effective network restrictions. This check requires no SMS submission. To roll back, move the override out of the unit directory, reload systemd and restart the API.
+
 ### Environment secrets
 
 Generate distinct secrets for new installations with `openssl rand -hex 32`. Keep at least 32 bytes in the effective authentication, vault, enabled A2P, and configured email OTP secrets. The sample placeholders intentionally fail production validation.

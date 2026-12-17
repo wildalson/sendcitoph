@@ -85,6 +85,7 @@ type History = {
     status: string;
     due: string;
     error?: string;
+    unallocated?: string;
     data: { flow: string; c: Campaign };
   };
 };
@@ -210,12 +211,11 @@ const reportColumns = {
   ],
   campaigns: [
     {},
-    { width: 146 },
-    { width: "26%", className: "wide" },
+    { width: "14%" },
+    { width: "31%", className: "wide" },
     { width: 96, className: "number" },
-    { width: 142, className: "number" },
-    { width: 98, className: "number" },
-    { width: 136, className: "wide" },
+    { width: 150, className: "number" },
+    { width: 126, className: "number" },
   ],
 };
 function Table({
@@ -1454,7 +1454,6 @@ function Campaigns(p: Props) {
             "Audience|人数",
             "Delivered / failed|送达 / 失败",
             "Estimate|预估",
-            "",
           ]}
           rows={p.history
             .filter(({ task, job }) =>
@@ -1476,50 +1475,56 @@ function Campaigns(p: Props) {
               <>
                 <Badge value={job?.status ?? task.status} />
                 <DeliveryNote reason={job?.error || notes.get(task.id)} />
+                {job && ["Scheduled", "Paused"].includes(job.status) && (
+                  <div className="campaignActions">
+                    <button
+                      onClick={() =>
+                        p.act(job.status === "Paused" ? "Resume" : "Pause", {
+                          id: job.id,
+                        })
+                      }
+                    >
+                      {t(
+                        job.status === "Paused" ? "Resume|继续" : "Pause|暂停",
+                      )}
+                    </button>
+                    <button
+                      onClick={() =>
+                        p.edit(
+                          <Reschedule
+                            due={job.due}
+                            save={(due) =>
+                              p.act("Reschedule", { id: job.id, due })
+                            }
+                          />,
+                        )
+                      }
+                    >
+                      {t("Reschedule|改期")}
+                    </button>
+                    <button
+                      onClick={() => {
+                        if (
+                          confirm(
+                            t(
+                              "Cancel this campaign and keep it in history?|取消此活动并保留历史记录？",
+                            ),
+                          )
+                        )
+                          p.act("Cancel", { id: job.id });
+                      }}
+                    >
+                      {t("Cancel|取消")}
+                    </button>
+                  </div>
+                )}
               </>,
               task.totalRecipients,
               task.deliveredCount + " / " + task.failedCount,
-              money(sum(p.records.filter((r) => r.taskId === task.id))),
-              job && ["Scheduled", "Paused"].includes(job.status) && (
-                <div className="row">
-                  <button
-                    onClick={() =>
-                      p.act(job.status === "Paused" ? "Resume" : "Pause", {
-                        id: job.id,
-                      })
-                    }
-                  >
-                    {t(job.status === "Paused" ? "Resume|继续" : "Pause|暂停")}
-                  </button>
-                  <button
-                    onClick={() =>
-                      p.edit(
-                        <Reschedule
-                          due={job.due}
-                          save={(due) =>
-                            p.act("Reschedule", { id: job.id, due })
-                          }
-                        />,
-                      )
-                    }
-                  >
-                    {t("Reschedule|改期")}
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (
-                        confirm(
-                          t(
-                            "Cancel this campaign and keep it in history?|取消此活动并保留历史记录？",
-                          ),
-                        )
-                      )
-                        p.act("Cancel", { id: job.id });
-                    }}
-                  >
-                    {t("Cancel|取消")}
-                  </button>
-                </div>
+              money(
+                job && ["Scheduled", "Paused"].includes(job.status)
+                  ? job.unallocated
+                  : sum(p.records.filter((r) => r.taskId === task.id)),
               ),
             ])}
         />

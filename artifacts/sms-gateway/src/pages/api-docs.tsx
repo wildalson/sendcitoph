@@ -13,7 +13,6 @@ import {
   CircleAlert,
   Languages,
 } from "lucide-react";
-import { can } from "@workspace/api-zod/permissions";
 import { api, useText } from "@/pages/login";
 import { useAuth } from "@/hooks/useAuth";
 import { useLang } from "@/hooks/useLang";
@@ -394,19 +393,14 @@ function ErrorsGuide() {
   );
 }
 
-export default function ApiDocs({
-  provisioning,
-}: {
-  provisioning?: ReactNode;
-}) {
+export default function ApiDocs({ provisioning }: { provisioning: ReactNode }) {
   const { user, token } = useAuth();
   const t = useText();
   const { lang, setLang } = useLang();
-  const admin = !!provisioning && user?.role === "admin";
-  const access = !!user && (admin || can(user, "accessApiCredentials"));
+  const admin = user?.role === "admin";
   const { data, isError } = useQuery({
     queryKey: ["api-docs", user?.id],
-    enabled: access,
+    enabled: admin,
     queryFn: async () => {
       const result = await api("applications", token);
       return {
@@ -415,11 +409,8 @@ export default function ApiDocs({
       };
     },
   });
-  const path = admin ? "/admin/api-docs" : "/api-docs";
   const topics = [
-    ...(admin
-      ? [{ id: "setup", title: "Provisioning|开通应用", icon: KeyRound }]
-      : []),
+    { id: "setup", title: "Provisioning|开通应用", icon: KeyRound },
     { id: "send", title: "Send SMS|发送短信", icon: Send },
     { id: "status", title: "Check status|查询状态", icon: Search },
     { id: "smpp", title: "SMPP 3.4", icon: Radio },
@@ -428,15 +419,14 @@ export default function ApiDocs({
   const search = new URLSearchParams(useSearch());
   const topic =
     topics.find((item) => item.id === search.get("topic"))?.id ?? topics[0].id;
-  const status = !access
-    ? t("Ask your administrator for API access.|请联系管理员开通 API。")
-    : isError
-      ? t("API status unavailable|无法读取接口状态")
-      : !data
-        ? t("Checking API status…|正在查询接口状态…")
-        : data.enabled
-          ? t("Client API enabled|客户 API 已启用")
-          : t("Client API disabled on server|服务器未启用客户 API");
+  if (!admin) return null;
+  const status = isError
+    ? t("API status unavailable|无法读取接口状态")
+    : !data
+      ? t("Checking API status…|正在查询接口状态…")
+      : data.enabled
+        ? t("Client API enabled|客户 API 已启用")
+        : t("Client API disabled on server|服务器未启用客户 API");
   return (
     <div className="mx-auto max-w-[1320px] px-4 py-6 sm:px-7 sm:py-8 lg:px-10">
       <div className="flex flex-wrap justify-between gap-4 items-center">
@@ -458,28 +448,17 @@ export default function ApiDocs({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {admin && (
-            <button
-              className={action}
-              onClick={() => setLang(lang === "en" ? "zh" : "en")}
-            >
-              <Languages size={15} />
-              {lang === "en" ? "中文" : "EN"}
-            </button>
-          )}
-          {access && (
-            <Link
-              className={action}
-              href={admin ? "/admin/applications" : "/integration"}
-            >
-              {t(
-                admin
-                  ? "Client API Provisioning|客户 API 管理"
-                  : "Assigned API|已分配 API",
-              )}{" "}
-              <ArrowUpRight size={15} />
-            </Link>
-          )}
+          <button
+            className={action}
+            onClick={() => setLang(lang === "en" ? "zh" : "en")}
+          >
+            <Languages size={15} />
+            {lang === "en" ? "中文" : "EN"}
+          </button>
+          <Link className={action} href="/admin/applications">
+            {t("Client API Provisioning|客户 API 管理")}{" "}
+            <ArrowUpRight size={15} />
+          </Link>
           <a
             href={specLink}
             download="sendcitoph-sms-v1.json"
@@ -500,7 +479,7 @@ export default function ApiDocs({
           {topics.map(({ id, title, icon: Icon }) => (
             <Link
               key={id}
-              href={path + "?topic=" + id}
+              href={"/admin/api-docs?topic=" + id}
               aria-current={topic === id ? "page" : undefined}
               className={
                 "flex items-center gap-2 px-3 py-3 border-b-2 font-medium text-[13px] " +

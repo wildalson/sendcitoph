@@ -51,9 +51,24 @@
     padding-inline: 7px;
   }
 }
-[data-report="campaigns"]:not(:has(td:last-child button))
-  :is(th, td):last-child {
-  display: none;
+/* Keep the six widths stable as scheduled campaigns enter and leave the list. */
+.studio [data-report="campaigns"] .campaignActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.studio [data-report="campaigns"] .campaignActions button {
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+[data-report="campaigns"] table td.number {
+  white-space: normal;
+  overflow-wrap: normal;
+}
+[data-report="campaigns"] table td:last-child {
+  overflow-wrap: anywhere;
 }
 
 /* The client and admin panels have different sidebars. Use the actual
@@ -118,6 +133,25 @@
     padding: 16px;
   }
   [data-report] td.wide {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 361px) and (max-width: 960px) {
+  [data-report="campaigns"] tbody tr {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  [data-report="campaigns"] tbody td {
+    grid-column: span 2;
+  }
+  [data-report="campaigns"] tbody td:nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+  [data-report="campaigns"] tbody td.wide {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 311px) and (max-width: 360px) {
+  [data-report="campaigns"] tbody td:last-child {
     grid-column: 1 / -1;
   }
 }

@@ -145,12 +145,14 @@ function Applications({ clientId }: { clientId?: number }) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href={admin ? "/admin/api-docs" : "/api-docs"}
-            className="inline-flex items-center gap-2 rounded border bg-card px-3 py-2 text-sm font-medium text-primary hover:bg-accent"
-          >
-            <BookOpen size={15} /> {t("API documentation|API 文档")}
-          </Link>
+          {admin && (
+            <Link
+              href="/admin/api-docs"
+              className="inline-flex items-center gap-2 rounded border bg-card px-3 py-2 text-sm font-medium text-primary hover:bg-accent"
+            >
+              <BookOpen size={15} /> {t("API documentation|API 文档")}
+            </Link>
+          )}
           {admin && (
             <button
               className={button}

@@ -31,7 +31,6 @@ const AdminChannels = lazy(() => import("@/pages/admin/admin-channels"));
 const AdminLogs = lazy(() => import("@/pages/admin/admin-logs"));
 const AdminReconciliation = lazy(() => import("@/pages/admin/reconciliation"));
 const AdminSettings = lazy(() => import("@/pages/admin/admin-settings"));
-const ApiDocs = lazy(() => import("@/pages/api-docs"));
 const AdminApiDocs = lazy(() => import("@/pages/admin/api-docs"));
 const IntegrationPage = lazy(() => import("@/pages/integration"));
 const AdminApplications = lazy(() =>
@@ -178,10 +177,7 @@ function Router() {
         component={() => <AdminRoute component={Studio} />}
       />
       {/* Client routes */}
-      <Route
-        path="/api-docs"
-        component={() => <ProtectedRoute component={ApiDocs} />}
-      />
+      <Route path="/api-docs" component={() => <Redirect to="/" />} />
       <Route
         path="/studio/:page"
         component={() => <ProtectedRoute component={Studio} />}
