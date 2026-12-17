@@ -63,6 +63,14 @@ Sign in and configure MFA before onboarding customers. The script does not inser
 5. List every primary and backup destination in `ORBIT_GATEWAY_HOSTS` before activating a route. Use the host for standard HTTPS and include the port for SMPP, HTTP and nonstandard HTTPS. Confirm the transport, port and API contract with the aggregator. Preview saves stay paused and do not contact the aggregator.
 6. Enable `ORBIT_A2P_ENABLED=true` when you are ready for customer HTTP API access. To provision TLS SMPP ingress, configure the optional port and TLS key/cert in the environment file and allow that port only to approved client IP ranges. Keep the SMPP endpoint separate from HTTPS. Test certificate renewal and configure a service restart or reload process for newly issued SMPP files.
 
+### Replace an existing HTTPS portal
+
+Back up the previous portal, its data and the site configuration. Check for queued submissions and pending receipts before retiring a worker. Keep any required receipt worker isolated from the public site. Existing portal accounts and messages stay in their original data store unless migrated separately.
+
+For an IP address, use the IP in place of `sms.example.com` in the server names, host check and redirect. Preserve the existing IP certificate paths and challenge webroot. When publishing a release from the SSH preview layout, point the static root at `/opt/sendcitoph/current/public` and the API proxy at `127.0.0.1:18481`. Set the API's `ALLOWED_ORIGINS` to the public HTTPS origin. Publishing that release shares its users and data with the SSH view. Leave sandbox mode enabled until live sending is requested.
+
+Enable only one site for the public address. Test the configuration with `nginx -t` before reloading Nginx. Check HTTPS, `/healthz`, `/login`, and the old `/client/` and `/admin/` bookmarks. To roll back, restore the old site and the previous API origin, restart the affected services and recheck readiness.
+
 ### Environment secrets
 
 Generate distinct secrets for new installations with `openssl rand -hex 32`. Keep at least 32 bytes in the effective authentication, vault, enabled A2P, and configured email OTP secrets. The sample placeholders intentionally fail production validation.
