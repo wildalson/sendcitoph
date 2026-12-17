@@ -1,26 +1,60 @@
-// Only retry failures known to precede the HTTP request. A dropped response,
-// abort or server error may mean the SMS was already accepted.
-function failedToConnect(cause: unknown): boolean {
-  if (cause instanceof AggregateError)
-    return cause.errors.length > 0 && cause.errors.every(failedToConnect);
-  if (!(cause instanceof Error)) return false;
-  const { code, syscall } = cause as NodeJS.ErrnoException;
-  return (
-    syscall === "connect" ||
-    [
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ECONNREFUSED",
-      "ENETUNREACH",
-      "EHOSTUNREACH",
-      "UND_ERR_CONNECT_TIMEOUT",
-      "ERR_TLS_CERT_ALTNAME_INVALID",
-      "CERT_HAS_EXPIRED",
-      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-      "DEPTH_ZERO_SELF_SIGNED_CERT",
-      "SELF_SIGNED_CERT_IN_CHAIN",
-    ].includes(code ?? "")
-  );
+import { Agent, request } from "node:https";
+import { Readable } from "node:stream";
+import { GatewayError, gatewayTls, requirePublicHost } from "./gateway-network";
+
+// Keep the supplier socket pool separate from other HTTP clients. Use the
+// guarded DNS lookup on every new connection and never follow redirects.
+const agent = new Agent({ keepAlive: true, timeout: 5000, ...gatewayTls });
+
+function post(
+  url: URL,
+  headers: Record<string, string>,
+  body: string,
+): Promise<Response | undefined> {
+  if (url.protocol !== "https:")
+    throw new GatewayError("The aggregator API requires HTTPS.");
+  requirePublicHost(url.hostname);
+  return new Promise((resolve, reject) => {
+    let connected = false;
+    const req = request(
+      url,
+      {
+        agent,
+        method: "POST",
+        signal: AbortSignal.timeout(20_000),
+        headers: { ...headers, "Content-Length": Buffer.byteLength(body) },
+      },
+      (res) => {
+        const status = res.statusCode!;
+        if (status < 200 || status >= 300 || status === 204 || status === 205) {
+          res.destroy();
+          if (status < 200 || status > 599)
+            return reject(new Error("Invalid provider status"));
+          resolve(new Response(null, { status }));
+          return;
+        }
+        resolve(
+          new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, {
+            status,
+          }),
+        );
+      },
+    );
+    req.on("socket", (socket) => {
+      if (req.reusedSocket || !socket.connecting) connected = true;
+      else
+        socket.once("secureConnect", () => {
+          connected = true;
+        });
+    });
+    req.once("error", (error) => {
+      // Only retry if TLS never completed. The provider may have accepted
+      // a POST on an established socket even if no response arrived.
+      if (connected || req.reusedSocket) reject(error);
+      else resolve(undefined);
+    });
+    req.end(body);
+  });
 }
 
 export async function submitHttp(
@@ -29,18 +63,8 @@ export async function submitHttp(
   body: string,
 ): Promise<Response | undefined> {
   for (const url of endpoints) {
-    try {
-      return await fetch(url, {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(20_000),
-        headers,
-        body,
-      });
-    } catch (error) {
-      if (!(error instanceof TypeError && failedToConnect(error.cause)))
-        throw error;
-    }
+    const response = await post(url, headers, body);
+    if (response) return response;
   }
   return undefined;
 }

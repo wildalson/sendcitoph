@@ -1,6 +1,7 @@
 import type { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
+import { GatewayError, gatewayTls, requirePublicHost } from "./gateway-network";
 import { measure } from "@workspace/api-zod/studio";
 
 type SmppCredentials = {
@@ -61,7 +62,7 @@ interface SmppSession extends EventEmitter {
 
 const require = createRequire(import.meta.url);
 const smpp = require("smpp") as {
-  connect(options: Record<string, string | number | boolean>): SmppSession;
+  connect(options: Record<string, unknown>): SmppSession;
 };
 
 const CONNECT_TIMEOUT_MS = 10_000;
@@ -109,24 +110,19 @@ function waitForSession<T>(
 
 async function connect(credentials: SmppCredentials): Promise<SmppSession> {
   const host = credentials.host.replace(/^\[|\]$/g, "");
-  const tls = credentials.smppTls === true;
+  if (!credentials.smppTls) throw new GatewayError("SMPP requires TLS.");
+  requirePublicHost(host);
   const session = smpp.connect({
     host,
     port: credentials.port,
-    tls,
-    // The library disables certificate verification unless explicitly enabled.
-    ...(tls
-      ? {
-          rejectUnauthorized: true,
-          minVersion: "TLSv1.2",
-          ...(isIP(host) ? {} : { servername: host }),
-        }
-      : {}),
+    tls: true,
+    ...gatewayTls,
+    ...(isIP(host) ? {} : { servername: host }),
     connectTimeout: CONNECT_TIMEOUT_MS,
   });
   // Preserve an error listener during handoffs between commands and cleanup.
   session.on("error", () => {});
-  const event = tls ? "secureConnect" : "connect";
+  const event = "secureConnect";
   let onConnected: () => void = () => {};
   try {
     return await waitForSession<SmppSession>(

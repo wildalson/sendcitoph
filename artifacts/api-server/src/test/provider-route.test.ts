@@ -1,5 +1,5 @@
 import { managedCampaign, plan, stateSchema } from "@workspace/api-zod/studio";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   assignGatewaySender,
   GatewayError,
@@ -23,10 +23,6 @@ const input = {
   host: "smpp.example.test",
   port: 2775,
 };
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-});
 
 describe("gateway editor", () => {
   it.each([
@@ -248,7 +244,6 @@ describe("client gateway selection", () => {
 
 describe("aggregator routes", () => {
   it("saves preview routes paused with server-managed defaults", () => {
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "");
     const route = providerRoute(
       {
         ...input,
@@ -273,82 +268,59 @@ describe("aggregator routes", () => {
     });
   });
 
-  it("requires the exact host and port both when enabling a route and when submitting", () => {
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "smpp.example.test:3550");
-    expect(() => providerRoute(input, [], false)).toThrow(GatewayError);
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "smpp.example.test:2775");
-    const route = providerRoute(input, [], false);
-    expect(route.enabled).toBe(true);
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "");
-    expect(() => verifyHost(route)).toThrow(GatewayError);
-  });
-
-  it("checks all SMPP addresses on activation and retains explicit plain transport on edit", () => {
-    const values = {
-      ...input,
-      host: "192.0.2.1, backup.example.test",
-      smppTls: false,
-    };
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "192.0.2.1:2775");
-    expect(() => providerRoute(values, [], false)).toThrow(
-      /backup.example.test/,
+  it("accepts public SMPP primary and failover hosts on the aggregator port without server setup", () => {
+    const route = providerRoute(
+      { ...input, host: "1.1.1.1, smpp.example.test", port: 8001 },
+      [],
+      false,
     );
-    vi.stubEnv(
-      "ORBIT_GATEWAY_HOSTS",
-      "192.0.2.1:2775, backup.example.test:2775",
-    );
-    const route = providerRoute(values, [], false);
-    expect(route.smppTls).toBe(false);
+    expect(route).toMatchObject({ enabled: true, smppTls: true });
     expect(verifyHost(route).map((url) => url.host)).toEqual([
-      "192.0.2.1:2775",
-      "backup.example.test:2775",
+      "1.1.1.1:8001",
+      "smpp.example.test:8001",
     ]);
-    expect(
-      providerRoute({ ...input, host: route.host }, [route], false).smppTls,
-    ).toBe(false);
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "192.0.2.1:2775");
-    expect(() => verifyHost(route)).toThrow(GatewayError);
   });
 
-  it.each(["HTTPS", "HTTP"])(
-    "checks all %s addresses and resolves bare backup IPs",
-    (protocol) => {
-      const scheme = protocol.toLowerCase();
-      const host =
-        "api.example.test:8080/send, 192.0.2.12, " +
-        scheme +
-        "://backup.test/path";
-      vi.stubEnv(
-        "ORBIT_GATEWAY_HOSTS",
-        "api.example.test:8080,192.0.2.12:8080",
+  it("keeps the HTTPS path and custom port for bare backup hosts", () => {
+    const route = providerRoute(
+      {
+        ...input,
+        protocol: "HTTPS",
+        host: "api.example.test:8443/send, 8.8.8.8, https://backup.test/path",
+      },
+      [],
+      false,
+    );
+    expect(verifyHost(route).map((url) => url.href)).toEqual([
+      "https://api.example.test:8443/send",
+      "https://8.8.8.8:8443/send",
+      "https://backup.test/path",
+    ]);
+  });
+
+  it.each([
+    { protocol: "SMPP", host: "smpp.example.test, 127.0.0.1" },
+    { protocol: "SMPP", host: "[::1]" },
+    { protocol: "HTTPS", host: "https://0x7f000001/send" },
+    { protocol: "HTTPS", host: "api.example.test/send, 169.254.169.254" },
+    { protocol: "HTTPS", host: "https://[::ffff:10.0.0.1]/send" },
+    { protocol: "SMPP", host: "localhost" },
+    { protocol: "SMPP", host: "smpp.example.test", smppTls: false },
+    { protocol: "HTTP", host: "api.example.test/send" },
+  ])(
+    "checks $protocol $host on activation and again before connecting",
+    (patch) => {
+      const config = { ...input, ...patch };
+      const paused = providerRoute({ ...config, enabled: false }, [], false);
+      expect(paused.enabled).toBe(false);
+      expect(() => providerRoute(config, [], false)).toThrow(GatewayError);
+      expect(() => verifyHost({ ...paused, enabled: true })).toThrow(
+        GatewayError,
       );
-      expect(() =>
-        providerRoute({ ...input, protocol, host }, [], false),
-      ).toThrow(/backup.test/);
-      vi.stubEnv(
-        "ORBIT_GATEWAY_HOSTS",
-        "api.example.test:8080,192.0.2.12:8080,backup.test" +
-          (protocol === "HTTP" ? ":80" : ""),
-      );
-      const route = providerRoute({ ...input, protocol, host }, [], false);
-      expect(verifyHost(route).map((url) => url.href)).toEqual([
-        scheme + "://api.example.test:8080/send",
-        scheme + "://192.0.2.12:8080/send",
-        scheme + "://backup.test/path",
-      ]);
     },
   );
 
-  it("never uses an existing HTTPS approval for plain HTTP", () => {
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "api.example.test");
-    const route = { ...input, protocol: "HTTP", host: "api.example.test/send" };
-    expect(() => providerRoute(route, [], false)).toThrow(
-      /api.example.test:80/,
-    );
-  });
-
   it("leaves the sender empty for the aggregator", () => {
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "smpp.example.test:2775");
     const route = providerRoute(input, [], false);
     const result = plan(
       {
@@ -370,7 +342,6 @@ describe("aggregator routes", () => {
   });
 
   it("uses the HTTPS URL port and retains the submission path", () => {
-    vi.stubEnv("ORBIT_GATEWAY_HOSTS", "api.example.test:8443");
     const host = "https://api.example.test:8443/send";
     const route = providerRoute(
       { ...input, protocol: "HTTPS", host },

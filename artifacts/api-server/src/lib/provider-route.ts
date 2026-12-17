@@ -7,7 +7,8 @@ import {
   type State,
 } from "@workspace/api-zod/studio";
 
-export class GatewayError extends Error {}
+import { GatewayError, requirePublicHost } from "./gateway-network";
+export { GatewayError };
 
 const settings = gatewaySchema.pick({
   id: true,
@@ -88,19 +89,13 @@ function endpoints(g: Address) {
 
 export function verifyHost(g: Gateway) {
   const urls = endpoints(g);
-  const allowed = new Set(
-    (process.env.ORBIT_GATEWAY_HOSTS || "").split(",").map((s) => s.trim()),
-  );
-  for (const url of urls) {
-    // A bare allowlist entry already means HTTPS on 443. It must never
-    // authorize an unencrypted request to the same host on port 80.
-    const destination =
-      url.protocol === "http:" && !url.port ? url.host + ":80" : url.host;
-    if (!allowed.has(destination))
-      throw new GatewayError(
-        "Allow " + destination + " on the server before enabling this route.",
-      );
-  }
+  if (g.protocol === "HTTP")
+    throw new GatewayError("Use the aggregator’s HTTPS URL for live delivery.");
+  if (g.protocol === "SMPP" && !g.smppTls)
+    throw new GatewayError(
+      "Use the aggregator’s SMPP TLS host and port for live delivery.",
+    );
+  for (const url of urls) requirePublicHost(url.hostname);
   return urls;
 }
 
@@ -222,8 +217,7 @@ export function providerRoute(
         : undefined,
     enabled: !sandboxOnly && values.enabled,
   });
-  // Preview saves are always paused. Live activation and every submission
-  // independently require the exact server-approved destination.
+  // Recheck live endpoints at dispatch and receipt polling, including restored routes.
   if (g.enabled) verifyHost(g);
   return g;
 }

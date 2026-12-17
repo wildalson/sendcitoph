@@ -2145,9 +2145,6 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
   const initialKind = gateway?.protocol === "SMPP" ? "SMPP" : "HTTP API";
   const [kind, setKind] = useState<GatewayKind>(initialKind);
   const [addresses, setAddresses] = useState(() => gatewayHostInput(gateway));
-  const [tls, setTls] = useState(
-    gateway?.protocol === "SMPP" ? !!gateway.smppTls : true,
-  );
   const smpp = kind === "SMPP";
   const existing = kind === initialKind ? gateway : undefined;
   const { protocol, host, mixed } = gatewayAddress(kind, addresses, existing);
@@ -2168,7 +2165,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           !existing ||
           existing.protocol !== protocol ||
           existing.host !== host ||
-          (smpp && (existing.port !== port || !!existing.smppTls !== tls));
+          (smpp && (existing.port !== port || !existing.smppTls));
         if (
           (changed || values.key || values.password || values.app) &&
           (!values.key.trim() || !values.password)
@@ -2188,7 +2185,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             protocol,
             host,
             port,
-            smppTls: smpp ? tls : undefined,
+            smppTls: smpp ? true : undefined,
             enabled: gateway?.enabled ?? !p.sandboxOnly,
           },
           credentials: values.key
@@ -2226,39 +2223,24 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             </button>
           ))}
         </div>
-        {!smpp && (
-          <small
-            className="inline-flex items-center gap-1.5"
-            aria-live="polite"
-          >
-            {mixed ? (
-              t("Mixed protocols|协议不一致")
-            ) : protocol === "HTTPS" ? (
-              <>
-                <ShieldCheck size={15} />
-                HTTPS
-              </>
-            ) : (
-              t("HTTP · Unencrypted|HTTP · 未加密")
-            )}
-          </small>
-        )}
-        {smpp && (
-          <label className="inline-flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={tls}
-              onChange={(e) => setTls(e.target.checked)}
-            />
-            {t("Use TLS|使用 TLS")}
-          </label>
-        )}
+        <small className="inline-flex items-center gap-1.5" aria-live="polite">
+          {mixed ? (
+            t("Mixed protocols|协议不一致")
+          ) : protocol === "HTTP" ? (
+            t("HTTPS required|需要 HTTPS")
+          ) : (
+            <>
+              <ShieldCheck size={15} />
+              {smpp ? "SMPP over TLS" : "HTTPS"}
+            </>
+          )}
+        </small>
       </div>
       <div className="stack" key={kind}>
-        {(protocol === "HTTP" || (smpp && !tls)) && (
+        {protocol === "HTTP" && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
             {t(
-              "Credentials and messages will be unencrypted. Use only over a protected private connection.|凭据和短信将以明文传输。请仅在受保护的专用网络中使用。",
+              "Ask the aggregator for its HTTPS URL before enabling this gateway.|启用此网关前，请向聚合商索取 HTTPS 网址。",
             )}
           </p>
         )}
@@ -2285,7 +2267,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
                 onChange={(event) => setAddresses(event.target.value)}
                 placeholder={
                   smpp
-                    ? "192.0.2.10, 192.0.2.11"
+                    ? "smpp.example.com, backup.example.com"
                     : "https://api.example.com/send"
                 }
                 aria-describedby="gateway-host-hint"
@@ -2308,8 +2290,8 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           <small id="gateway-host-hint" className="block mt-1.5">
             {t(
               smpp
-                ? "Primary first, then comma-separated backups. All use the same port.|主机在前，备用主机用逗号分隔。所有主机使用同一端口。"
-                : "The first URL sets the protocol. HTTPS is the default. Separate backup hosts with commas.|首个网址决定协议，默认使用 HTTPS。备用主机用逗号分隔。",
+                ? "Enter the public host and TLS port from your aggregator. Separate backup hosts with commas. All hosts share the same port.|填写聚合商提供的公网主机和 TLS 端口。多个备用主机用逗号分隔，所有主机共用同一端口。"
+                : "Enter the aggregator’s public HTTPS URL. Separate backup hosts with commas.|输入聚合商的公网 HTTPS 网址。备用主机用逗号分隔。",
             )}
           </small>
         </div>

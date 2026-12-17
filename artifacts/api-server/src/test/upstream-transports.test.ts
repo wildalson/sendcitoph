@@ -19,6 +19,7 @@ const smppCredentials = {
   host: "smpp.example.test",
   port: 3550,
   systemId: "id",
+  smppTls: true,
   password: "secret",
 };
 
@@ -38,6 +39,20 @@ afterEach(() => {
 });
 
 describe("upstream SMPP", () => {
+  it.each([{ host: "127.0.0.1" }, { smppTls: false }])(
+    "never binds or polls an unsafe route",
+    async (patch) => {
+      const config = { ...smppCredentials, ...patch };
+      await expect(
+        sendMessagesOverSmpp(config, [message]),
+      ).resolves.toMatchObject([{ status: "failed" }]);
+      await expect(
+        queryMessagesOverSmpp(config, [{ messageId: "id", senderId: "" }]),
+      ).rejects.toThrow();
+      expect(smpp.connect).not.toHaveBeenCalled();
+    },
+  );
+
   it("waits for a certificate-verified handshake before sending a bind", async () => {
     const session = smppSession();
     smpp.connect.mockReturnValue(session);
@@ -57,6 +72,7 @@ describe("upstream SMPP", () => {
         servername: smppCredentials.host,
         rejectUnauthorized: true,
         minVersion: "TLSv1.2",
+        lookup: expect.any(Function),
       }),
     );
     session.emit("connect");
@@ -82,7 +98,7 @@ describe("upstream SMPP", () => {
       { ...smppCredentials, host: "primary.test,backup.test" },
       [message],
     );
-    session.emit("connect");
+    session.emit("secureConnect");
     await vi.advanceTimersByTimeAsync(15_000);
     expect(smpp.connect).toHaveBeenCalledOnce();
     await expect(result).resolves.toMatchObject([
@@ -136,7 +152,7 @@ describe("upstream SMPP", () => {
       { ...smppCredentials, host: "one.test,two.test" },
       [message],
     );
-    session.emit("connect");
+    session.emit("secureConnect");
     await expect(pending).resolves.toMatchObject([{ status: "failed" }]);
     expect(smpp.connect).toHaveBeenCalledOnce();
     expect(session.submit_sm).not.toHaveBeenCalled();
@@ -168,7 +184,7 @@ describe("upstream SMPP", () => {
     const result = sendMessagesOverSmpp(smppCredentials, [
       { ...message, content: "a".repeat(161) },
     ]);
-    session.emit("connect");
+    session.emit("secureConnect");
     await expect(result).resolves.toMatchObject([{ status: "failed" }]);
     expect(session.submit_sm).not.toHaveBeenCalled();
   });
@@ -190,7 +206,7 @@ describe("upstream SMPP", () => {
     const result = queryMessagesOverSmpp(smppCredentials, [
       { messageId: "provider-id", senderId: message.senderId },
     ]);
-    session.emit("connect");
+    session.emit("secureConnect");
     await expect(result).resolves.toEqual(new Map());
   });
 });
