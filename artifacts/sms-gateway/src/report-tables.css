@@ -1,0 +1,128 @@
+/* Size the columns from the available panel width, independent of the
+   longest campaign, receipt ID or error on the current page. */
+[data-report] {
+  container-type: inline-size;
+  overflow-x: auto;
+}
+[data-report] table {
+  table-layout: fixed;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+[data-report] table :is(th, td) {
+  padding: 12px;
+  min-width: 0;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-report] table th {
+  line-height: 1.35;
+  overflow-wrap: normal;
+}
+[data-report] button,
+[data-report] table td.number,
+[data-report] table .recipient {
+  white-space: nowrap;
+}
+[data-report] table .number {
+  text-align: right;
+}
+[data-report="ledger"] td:last-child {
+  text-align: right;
+}
+.studio [data-report="ledger"] table td button {
+  min-height: 32px;
+  padding: 5px 10px;
+}
+[data-report="ledger"] td:nth-child(2),
+[data-report] td.identifier {
+  text-wrap: balance;
+}
+[data-report] td.identifier {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+@container (min-width: 961px) and (max-width: 1100px) {
+  [data-report="ledger"] table {
+    --outcome-width: 21%;
+  }
+  [data-report="ledger"] table :is(th, td) {
+    padding-inline: 7px;
+  }
+}
+[data-report="campaigns"]:not(:has(td:last-child button))
+  :is(th, td):last-child {
+  display: none;
+}
+
+/* The client and admin panels have different sidebars. Use the actual
+   table width to switch to labelled rows without hiding any fields. */
+@container (max-width: 960px) {
+  [data-report] table,
+  [data-report] tbody {
+    display: block;
+    min-width: 0;
+  }
+  [data-report] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  [data-report] tbody tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    align-items: start;
+    gap: 14px 18px;
+    padding: 18px;
+    border: 0;
+  }
+  [data-report] tbody tr + tr {
+    border-top: 1px solid #e4ddf0;
+  }
+  [data-report] table tbody td,
+  [data-report] table tbody td.number {
+    display: block;
+    border: 0;
+    padding: 0;
+    text-align: left;
+    min-width: 0;
+  }
+  [data-report] td[data-label]:not([data-label=""])::before {
+    content: attr(data-label);
+    display: block;
+    font:
+      500 11px/1.4 ui-sans-serif,
+      system-ui,
+      sans-serif;
+    color: #655b78;
+    margin-bottom: 4px;
+  }
+  [data-report] td.wide {
+    grid-column: span 2;
+  }
+  [data-report] td[colspan] {
+    grid-column: 1 / -1;
+  }
+  [data-report] td[data-label=""] {
+    align-self: center;
+    justify-self: end;
+  }
+}
+@container (max-width: 680px) {
+  [data-report] tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    padding: 16px;
+  }
+  [data-report] td.wide {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 310px) {
+  [data-report] tbody tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

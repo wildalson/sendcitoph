@@ -2,6 +2,7 @@ import { can } from "@workspace/api-zod/permissions";
 import { useAuth } from "@/hooks/useAuth";
 import { useEffect, useState } from "react";
 import { Download, RefreshCw, Search } from "lucide-react";
+import { ReportTime } from "@/components/ReportTime";
 import { DeliveryNote } from "@/components/DeliveryNote";
 import { formatPhp } from "@/components/ClientWallet";
 const deliveryStates: Record<string, { label: string; color: string }> = {
@@ -62,8 +63,6 @@ type Data = {
   };
 };
 const input = "text-xs border border-border rounded bg-background p-2 w-full";
-const time = (v: string | null | undefined) =>
-  v ? new Date(v).toLocaleString("en-PH", { timeZone: "Asia/Manila" }) : "—";
 export default function RecordsPage() {
   const { token, user } = useAuth();
   const [filters, setFilters] = useState<Record<string, string>>({
@@ -127,20 +126,20 @@ export default function RecordsPage() {
   const s = data?.summary;
   const simulated = data ? data.total - data.summary.totalSent : 0;
   const headers = [
-    "App name",
-    "Message type",
-    "Operator",
-    "Recipient",
-    "Status",
-    "Billed cost",
-    "Held (PHP)",
-    "Created time",
-    "Sending time",
-    "Message content",
-    "Sender ID",
-    "Message ID",
-    "Billed segments",
-    "Finishing time",
+    { label: "App name", width: 142 },
+    { label: "Message type", width: 92 },
+    { label: "Operator", width: 86 },
+    { label: "Recipient", width: 130 },
+    { label: "Status", width: 228 },
+    { label: "Billed cost", width: 90, numeric: true },
+    { label: "Held (PHP)", width: 86, numeric: true },
+    { label: "Created time", width: 110 },
+    { label: "Sending time", width: 110 },
+    { label: "Message content", width: 196 },
+    { label: "Sender ID", width: 96 },
+    { label: "Message ID", width: 178 },
+    { label: "Billed segments", width: 94, numeric: true },
+    { label: "Finishing time", width: 110 },
   ];
   return (
     <div className="p-5 space-y-4">
@@ -306,16 +305,21 @@ export default function RecordsPage() {
           {error}
         </p>
       )}
-      <div className="bg-card border border-border rounded overflow-x-auto">
-        <table className="w-full text-xs whitespace-nowrap">
+      <div
+        data-report="records"
+        className="bg-card border border-border rounded"
+      >
+        <table className="w-full text-xs">
           <thead className="bg-muted/30">
             <tr>
               {headers.map((h) => (
                 <th
-                  key={h}
-                  className="p-3 text-left text-muted-foreground font-medium"
+                  key={h.label}
+                  style={{ width: h.width }}
+                  scope="col"
+                  className={`p-3 text-left text-muted-foreground font-medium ${h.numeric ? "number" : ""}`}
                 >
-                  {h}
+                  {h.label}
                 </th>
               ))}
             </tr>
@@ -342,32 +346,68 @@ export default function RecordsPage() {
                   deliveryStates[r.status] ?? deliveryStates[r.result];
                 return (
                   <tr key={r.id} className="border-t border-border">
-                    <td className="p-3">{r.appName}</td>
-                    <td className="p-3">{r.messageType}</td>
-                    <td className="p-3">{r.operator}</td>
-                    <td className="p-3 font-mono">{r.recipient}</td>
+                    <td data-label={headers[0].label} className="p-3">
+                      {r.appName}
+                    </td>
+                    <td data-label={headers[1].label} className="p-3">
+                      {r.messageType}
+                    </td>
+                    <td data-label={headers[2].label} className="p-3">
+                      {r.operator}
+                    </td>
                     <td
-                      className={`p-3 font-medium ${state?.color ?? "text-muted-foreground"}`}
+                      data-label={headers[3].label}
+                      className="p-3 font-mono recipient"
+                    >
+                      {r.recipient}
+                    </td>
+                    <td
+                      data-label={headers[4].label}
+                      className={`p-3 wide font-medium ${state?.color ?? "text-muted-foreground"}`}
                     >
                       {state?.label ?? "—"}
                       <DeliveryNote reason={r.failReason} />
                     </td>
-                    <td className="p-3 font-mono">{money(r.cost)}</td>
-                    <td className="p-3 font-mono">
+                    <td
+                      data-label={headers[5].label}
+                      className="p-3 number font-mono"
+                    >
+                      {money(r.cost)}
+                    </td>
+                    <td
+                      data-label={headers[6].label}
+                      className="p-3 number font-mono"
+                    >
                       {r.held && Number(r.held) > 0 ? formatPhp(r.held) : "—"}
                     </td>
-                    <td className="p-3">{time(r.createdTime)}</td>
-                    <td className="p-3">{time(r.sendingTime)}</td>
+                    <td data-label={headers[7].label} className="p-3">
+                      <ReportTime value={r.createdTime} seconds />
+                    </td>
+                    <td data-label={headers[8].label} className="p-3">
+                      <ReportTime value={r.sendingTime} seconds />
+                    </td>
                     <td
-                      className="p-3 max-w-[280px] truncate"
+                      data-label={headers[9].label}
+                      className="p-3 wide"
                       title={r.content}
                     >
-                      {r.content}
+                      <span className="line-clamp-3">{r.content}</span>
                     </td>
-                    <td className="p-3">{r.senderId || "—"}</td>
-                    <td className="p-3 font-mono">{r.messageId}</td>
-                    <td className="p-3">{r.billedNumber}</td>
-                    <td className="p-3">{time(r.finishingTime)}</td>
+                    <td data-label={headers[10].label} className="p-3">
+                      {r.senderId || "—"}
+                    </td>
+                    <td
+                      data-label={headers[11].label}
+                      className="p-3 identifier wide"
+                    >
+                      {r.messageId}
+                    </td>
+                    <td data-label={headers[12].label} className="p-3 number">
+                      {r.billedNumber}
+                    </td>
+                    <td data-label={headers[13].label} className="p-3">
+                      <ReportTime value={r.finishingTime} seconds />
+                    </td>
                   </tr>
                 );
               })
@@ -375,7 +415,7 @@ export default function RecordsPage() {
           </tbody>
         </table>
       </div>
-      <div className="flex items-center justify-end gap-3 text-xs">
+      <div className="flex flex-wrap items-center justify-end gap-3 text-xs">
         <span>{data?.total ?? 0} records</span>
         <button
           className="border rounded px-3 py-1"

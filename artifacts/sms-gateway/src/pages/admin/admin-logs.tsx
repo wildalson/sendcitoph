@@ -1,3 +1,4 @@
+import { ReportTime } from "@/components/ReportTime";
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { Download, ChevronLeft, ChevronRight } from "lucide-react";
@@ -77,22 +78,22 @@ export default function AdminLogs() {
       </div>
 
       <div className="bg-card border border-card-border rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
+        <div data-report="logs">
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/30">
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">ID</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Client</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Workspace</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Operator</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Recipient</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Sender ID</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium min-w-[160px]">Content</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Result</th>
-                <th className="text-left px-3 py-3 text-muted-foreground font-medium">Reason</th>
-                <th className="text-right px-3 py-3 text-muted-foreground font-medium">Cost (₱)</th>
-                <th className="text-center px-3 py-3 text-muted-foreground font-medium">Latency</th>
-                <th className="text-right px-3 py-3 text-muted-foreground font-medium">Sent At</th>
+                <th scope="col" style={{ width: 64 }} className="text-left px-3 py-3 text-muted-foreground font-medium">ID</th>
+                <th scope="col" style={{ width: 120 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Client</th>
+                <th scope="col" style={{ width: 120 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Workspace</th>
+                <th scope="col" style={{ width: 90 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Operator</th>
+                <th scope="col" style={{ width: 130 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Recipient</th>
+                <th scope="col" style={{ width: 108 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Sender ID</th>
+                <th scope="col" style={{ width: 176 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Content</th>
+                <th scope="col" style={{ width: 105 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Result</th>
+                <th scope="col" style={{ width: 206 }} className="text-left px-3 py-3 text-muted-foreground font-medium">Reason</th>
+                <th scope="col" style={{ width: 84 }} className="text-right px-3 py-3 text-muted-foreground font-medium">Cost (₱)</th>
+                <th scope="col" style={{ width: 82 }} className="text-center px-3 py-3 text-muted-foreground font-medium">Latency</th>
+                <th scope="col" style={{ width: 108 }} className="text-right px-3 py-3 text-muted-foreground font-medium">Sent At</th>
               </tr>
             </thead>
             <tbody>
@@ -109,32 +110,32 @@ export default function AdminLogs() {
               ) : (
                 records.map(r => (
                   <tr key={r.id} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
-                    <td className="px-3 py-2.5 font-mono text-muted-foreground">{r.id}</td>
-                    <td className="px-3 py-2.5">
+                    <td data-label="ID" className="px-3 py-2.5 font-mono text-muted-foreground">{r.id}</td>
+                    <td data-label="Client" className="px-3 py-2.5">
                       <div className="font-medium text-foreground">{r.clientName || "—"}</div>
                       {r.clientCompany && <div className="text-[11px] text-muted-foreground">{r.clientCompany}</div>}
                     </td>
-                    <td className="px-3 py-2.5">
-                      <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">{r.productName}</span>
+                    <td data-label="Workspace" className="px-3 py-2.5">
+                      <span className="inline-block max-w-full px-1.5 py-0.5 rounded bg-primary/10 text-primary border border-primary/20">{r.productName}</span>
                     </td>
-                    <td className="px-3 py-2.5 text-foreground">{r.operator || "Unknown"}</td>
-                    <td className="px-3 py-2.5 font-mono text-foreground">{r.recipient}</td>
-                    <td className="px-3 py-2.5 text-foreground">{r.senderId || "Provider default"}</td>
-                    <td className="px-3 py-2.5 max-w-[180px] text-foreground"><span className="line-clamp-2 leading-relaxed">{r.messageContent || "—"}</span></td>
-                    <td className="px-3 py-2.5">
+                    <td data-label="Operator" className="px-3 py-2.5 text-foreground">{r.operator || "Unknown"}</td>
+                    <td data-label="Recipient" className="recipient px-3 py-2.5 font-mono text-foreground">{r.recipient}</td>
+                    <td data-label="Sender ID" className="px-3 py-2.5 text-foreground">{r.senderId || "Provider default"}</td>
+                    <td data-label="Content" className="wide px-3 py-2.5 max-w-[180px] text-foreground"><span className="line-clamp-2 leading-relaxed">{r.messageContent || "—"}</span></td>
+                    <td data-label="Result" className="px-3 py-2.5">
                       <span className={`px-1.5 py-0.5 rounded border ${RESULT_STYLES[r.sendResult] ?? ""}`}>{RESULT_LABELS[r.sendResult] ?? r.sendResult}</span>
                     </td>
-                    <td className="px-3 py-2.5 text-muted-foreground">{r.failReason ?? "—"}</td>
-                    <td className="px-3 py-2.5 text-right font-mono text-primary">₱{r.cost.toFixed(2)}</td>
-                    <td className="px-3 py-2.5 text-center">
+                    <td data-label="Reason" className="wide px-3 py-2.5 text-muted-foreground">{r.failReason ?? "—"}</td>
+                    <td data-label="Cost (₱)" className="px-3 py-2.5 text-right font-mono text-primary">₱{r.cost.toFixed(2)}</td>
+                    <td data-label="Latency" className="px-3 py-2.5 text-center">
                       {r.deliveryLatency != null ? (
                         <span className={`px-2 py-0.5 rounded font-mono font-bold ${r.deliveryLatency > 100 ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-700"}`}>
                           {r.deliveryLatency}
                         </span>
                       ) : "—"}
                     </td>
-                    <td className="px-3 py-2.5 text-right text-muted-foreground">
-                      {new Date(r.createdAt).toLocaleString("en-PH", { timeZone: "Asia/Manila", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })}
+                    <td data-label="Sent At" className="px-3 py-2.5 text-right text-muted-foreground">
+                      <ReportTime value={r.createdAt} seconds />
                     </td>
                   </tr>
                 ))

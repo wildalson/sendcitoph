@@ -10,6 +10,7 @@ import Layout from "@/components/Layout";
 import AdminLayout from "@/components/AdminLayout";
 
 import "./studio.css";
+import "./report-tables.css";
 
 const LoginPage = lazy(() => import("@/pages/login"));
 const DashboardPage = lazy(() => import("@/pages/dashboard"));

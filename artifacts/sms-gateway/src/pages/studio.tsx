@@ -20,6 +20,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { ReportTime } from "@/components/ReportTime";
 import { DeliveryNote } from "@/components/DeliveryNote";
 import { detectOperator } from "@/lib/ph-operators";
 import {
@@ -195,15 +196,55 @@ async function readSheet(file: File) {
     >(wb.Sheets[wb.SheetNames[0]], { header: 1, blankrows: false, defval: "" })
     .map((row) => row.map(String));
 }
-function Table({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
+const reportColumns = {
+  ledger: [
+    { width: 116 },
+    {},
+    { width: 130, className: "recipient" },
+    {},
+    { width: "var(--outcome-width, 23%)", className: "wide" },
+    { width: 174, className: "identifier wide" },
+    { width: 88, className: "number" },
+    { width: 90 },
+  ],
+  campaigns: [
+    {},
+    { width: 146 },
+    { width: "26%", className: "wide" },
+    { width: 96, className: "number" },
+    { width: 142, className: "number" },
+    { width: 98, className: "number" },
+    { width: 136, className: "wide" },
+  ],
+};
+function Table({
+  headers,
+  rows,
+  report,
+}: {
+  headers: string[];
+  rows: ReactNode[][];
+  report?: keyof typeof reportColumns;
+}) {
   const t = useText();
+  const labels = headers.map((h) => t(h));
+  const columns = report && reportColumns[report];
   return (
-    <div className="tableWrap">
+    <div className="tableWrap" data-report={report}>
       <table>
         <thead>
           <tr>
-            {headers.map((h, i) => (
-              <th key={i}>{t(h)}</th>
+            {labels.map((label, i) => (
+              <th
+                key={i}
+                scope="col"
+                className={
+                  columns?.[i].className === "number" ? "number" : undefined
+                }
+                style={{ width: columns?.[i].width }}
+              >
+                {label}
+              </th>
             ))}
           </tr>
         </thead>
@@ -211,7 +252,13 @@ function Table({ headers, rows }: { headers: string[]; rows: ReactNode[][] }) {
           {rows.map((row, i) => (
             <tr key={i}>
               {row.map((cell, j) => (
-                <td key={j}>{cell}</td>
+                <td
+                  key={j}
+                  data-label={report && labels[j]}
+                  className={columns?.[j].className}
+                >
+                  {cell}
+                </td>
               ))}
             </tr>
           ))}
@@ -1398,6 +1445,7 @@ function Campaigns(p: Props) {
         ))}
       {(tab !== 1 || !state.drafts.length || !!p.client) && (
         <Table
+          report="campaigns"
           headers={[
             "Campaign|活动",
             "Send time (PHT)|发送时间 (PHT)",
@@ -1423,7 +1471,7 @@ function Campaigns(p: Props) {
                 {task.name}
                 {job?.data.c.gateway === "test" && " · Sandbox"}
               </Link>,
-              date(job?.due ?? task.createdAt, "Asia/Manila"),
+              <ReportTime value={job?.due ?? task.createdAt} />,
               <>
                 <Badge value={job?.status ?? task.status} />
                 <DeliveryNote reason={job?.error || notes.get(task.id)} />
@@ -3078,6 +3126,7 @@ function Reports(p: Props) {
         />
       </div>
       <Table
+        report="ledger"
         headers={[
           "Time|时间",
           "Campaign|活动",
@@ -3089,7 +3138,7 @@ function Reports(p: Props) {
           "",
         ]}
         rows={rows.map((r) => [
-          date(r.createdAt, state.timezone),
+          <ReportTime value={r.createdAt} zone={state.timezone} />,
           r.task,
           r.recipient,
           gatewayName(p, r.gateway),

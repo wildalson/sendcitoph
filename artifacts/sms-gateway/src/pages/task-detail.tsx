@@ -1,3 +1,4 @@
+import { ReportTime } from "@/components/ReportTime";
 import { useParams, Link } from "wouter";
 import { useGetTask, useListRecords } from "@workspace/api-client-react";
 import { ArrowLeft, CheckCircle, XCircle, Send, TrendingUp } from "lucide-react";
@@ -106,37 +107,37 @@ export default function TaskDetailPage() {
         <div className="px-4 py-3 border-b border-border">
           <h3 className="text-xs font-semibold text-foreground">Delivery Records ({records?.total ?? 0} total, showing {records?.data.length ?? 0})</h3>
         </div>
-        <div className="overflow-x-auto">
+        <div data-report="detail">
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/30">
-                <th className="text-left px-4 py-2.5 text-muted-foreground font-medium">Recipient</th>
-                <th className="text-left px-4 py-2.5 text-muted-foreground font-medium">Send Result</th>
-                <th className="text-left px-4 py-2.5 text-muted-foreground font-medium">Delivery Result</th>
-                <th className="text-left px-4 py-2.5 text-muted-foreground font-medium">Delivery Time</th>
-                <th className="text-center px-4 py-2.5 text-muted-foreground font-medium">Latency</th>
-                <th className="text-right px-4 py-2.5 text-muted-foreground font-medium">Cost</th>
+                <th scope="col" style={{ width: 152 }} className="text-left px-4 py-2.5 text-muted-foreground font-medium">Recipient</th>
+                <th scope="col" style={{ width: 130 }} className="text-left px-4 py-2.5 text-muted-foreground font-medium">Send Result</th>
+                <th scope="col" className="text-left px-4 py-2.5 text-muted-foreground font-medium">Delivery Result</th>
+                <th scope="col" style={{ width: 134 }} className="text-left px-4 py-2.5 text-muted-foreground font-medium">Delivery Time</th>
+                <th scope="col" style={{ width: 100 }} className="text-center px-4 py-2.5 text-muted-foreground font-medium">Latency</th>
+                <th scope="col" style={{ width: 106 }} className="text-right px-4 py-2.5 text-muted-foreground font-medium">Cost</th>
               </tr>
             </thead>
             <tbody>
               {records?.data.map((r) => (
                 <tr key={r.id} className="border-b border-border/50 hover:bg-muted/20 transition-colors">
-                  <td className="px-4 py-2.5 font-mono text-foreground">{r.recipient}</td>
-                  <td className="px-4 py-2.5">
+                  <td data-label="Recipient" className="recipient px-4 py-2.5 font-mono text-foreground">{r.recipient}</td>
+                  <td data-label="Send Result" className="px-4 py-2.5">
                     <span className={`px-1.5 py-0.5 rounded border text-xs ${RESULT_STYLES[r.sendResult]}`}>
                       {RESULT_LABELS[r.sendResult] ?? r.sendResult}
                     </span>
                   </td>
-                  <td className="px-4 py-2.5">
+                  <td data-label="Delivery Result" className="wide px-4 py-2.5">
                     <span className={`px-1.5 py-0.5 rounded border text-xs ${RESULT_STYLES[r.sendResult]}`}>
                       {RESULT_LABELS[r.sendResult] ?? r.sendResult}
                     </span>
                     <DeliveryNote reason={r.failReason} />
                   </td>
-                  <td className="px-4 py-2.5 text-muted-foreground">
-                    {r.deliveredAt ? new Date(r.deliveredAt).toLocaleString("en-PH", { timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) : "—"}
+                  <td data-label="Delivery Time" className="px-4 py-2.5 text-muted-foreground">
+                    <ReportTime value={r.deliveredAt} seconds />
                   </td>
-                  <td className="px-4 py-2.5 text-center">
+                  <td data-label="Latency" className="px-4 py-2.5 text-center">
                     {r.deliveryLatency != null ? (
                       <span className={`px-2 py-0.5 rounded text-xs font-mono font-bold ${
                         r.deliveryLatency > 100 ? "bg-destructive/10 text-destructive" : "bg-green-500/10 text-green-700"
@@ -145,7 +146,7 @@ export default function TaskDetailPage() {
                       </span>
                     ) : "—"}
                   </td>
-                  <td className="px-4 py-2.5 text-right font-mono text-foreground">₱{r.cost.toFixed(2)}</td>
+                  <td data-label="Cost" className="px-4 py-2.5 text-right font-mono text-foreground">₱{r.cost.toFixed(2)}</td>
                 </tr>
               ))}
             </tbody>
