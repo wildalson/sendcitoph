@@ -1,4 +1,5 @@
 import { PhpAmountInput } from "./PhpAmountInput";
+import { ClientAccess } from "./ClientAccess";
 import { pendingAdjustment, adjustClientWallet } from "./admin-client-wallet";
 import { useEffect, useState } from "react";
 import { useParams, Link } from "wouter";
@@ -32,8 +33,13 @@ const RESULT_LABELS: Record<string, string> = {
 
 export default function AdminClientDetail() {
   const { id } = useParams<{ id: string }>();
+  return <ClientDetail key={id} id={id} />;
+}
+
+function ClientDetail({ id }: { id: string }) {
   const { token, user } = useAuth();
   const [client, setClient] = useState<any>(null);
+  const [loginName, setLoginName] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState("");
@@ -48,6 +54,7 @@ export default function AdminClientDetail() {
     });
     const data = await r.json();
     setClient(data);
+    setLoginName(data.username ?? "");
     setLoading(false);
   }
 
@@ -145,7 +152,7 @@ export default function AdminClientDetail() {
         </Link>
         <div>
           <h1 className="text-lg font-bold text-foreground">
-            {client.username}
+            {loginName}
           </h1>
           <p className="text-xs text-muted-foreground">
             {client.companyName ?? "No company"}{client.email && " · " + client.email}
@@ -184,6 +191,7 @@ export default function AdminClientDetail() {
         </div>
       </div>
 
+      <ClientAccess key={loginName} id={client.id} username={loginName} />
       <IntegrationAdmin clientId={id} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Account info */}

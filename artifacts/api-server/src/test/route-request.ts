@@ -4,7 +4,7 @@ import type { Router, Request, Response } from "express";
 // reject if Express reaches an error or exhausts its routes without responding.
 export function callRoute(
   router: Router,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT",
   path: string,
   options: {
     body?: unknown;

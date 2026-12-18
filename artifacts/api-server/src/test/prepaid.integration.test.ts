@@ -363,6 +363,48 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       await expect(portal("one")).rejects.toThrow(/Insufficient/);
     });
 
+    it("resets only the selected client's login and never returns the password", async () => {
+      vi.stubEnv("AUTH_TOKEN_SECRET", randomUUID());
+      const { default: router } = await import("../routes/admin");
+      const { generateToken, verifyPassword } = await import("../lib/auth");
+      const admin = await createFixture();
+      const client = await createFixture();
+      const { usersTable } = tables;
+      await db
+        .update(usersTable)
+        .set({ role: "admin" })
+        .where(eq(usersTable.id, admin.owner));
+      const token = await generateToken(admin.owner);
+      const oldToken = await generateToken(client.owner);
+      const path = "/admin/clients/" + client.owner;
+      const password = randomUUID();
+      const reset = (token: string, value: string) =>
+        callRoute(router, "PUT", path, { token, body: { password: value } });
+      expect((await reset(oldToken, password)).status).toBe(403);
+      expect((await reset(token, "short")).status).toBe(400);
+      const before = await callRoute(router, "GET", path, { token });
+      expect(before.status).toBe(200);
+      const saved = await reset(token, password);
+      expect(saved.status).toBe(200);
+      expect(saved.body).toMatchObject({ id: client.owner, balance: 1 });
+      const [account] = await db
+        .select()
+        .from(usersTable)
+        .where(eq(usersTable.id, client.owner));
+      expect(account.password).not.toBe(password);
+      expect(await verifyPassword(password, account.password)).toBe(true);
+      const after = await callRoute(router, "GET", path, { token });
+      expect(after).toEqual(before);
+      for (const { body } of [saved, after]) {
+        expect(body).not.toHaveProperty("password");
+        expect(JSON.stringify(body)).not.toContain(password);
+        expect(JSON.stringify(body)).not.toContain(account.password);
+      }
+      expect(
+        (await callRoute(router, "GET", path, { token: oldToken })).status,
+      ).toBe(401);
+    });
+
     it("reveals only the requested gateway field to an admin without changing the login or revision", async () => {
       vi.stubEnv("ORBIT_VAULT_KEY", randomUUID());
       const { default: router } = await import("../routes/studio");

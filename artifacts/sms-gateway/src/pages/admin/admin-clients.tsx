@@ -1,4 +1,10 @@
 import { PhpAmountInput } from "./PhpAmountInput";
+import {
+  ClientPasswordField,
+  LoginReview,
+  type NewLogin,
+  passwordValid,
+} from "./ClientAccess";
 import { pendingAdjustment, adjustClientWallet } from "./admin-client-wallet";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
@@ -42,6 +48,7 @@ export default function AdminClients() {
   const [search, setSearch] = useState("");
 
   const [showForm, setShowForm] = useState(false);
+  const [review, setReview] = useState<NewLogin | null>(null);
   const [form, setForm] = useState<ClientForm>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -70,30 +77,47 @@ export default function AdminClients() {
     loadClients();
   }, [token]);
 
+  function closeCreate() {
+    setShowForm(false);
+    setForm(EMPTY_FORM);
+    setFormError("");
+  }
+
   async function handleCreate() {
+    if (saving || !token) return;
     if (!form.username || !form.password) {
       setFormError("Username and password are required");
       return;
     }
-    setSaving(true);
-    setFormError("");
-    const r = await fetch("/api/admin/clients", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(form),
-    });
-    const data = await r.json();
-    setSaving(false);
-    if (!r.ok) {
-      setFormError(data.error ?? "Failed");
+    if (!passwordValid(form.password)) {
+      setFormError("Use at least 10 characters, up to 72 UTF-8 bytes.");
       return;
     }
-    setShowForm(false);
-    setForm(EMPTY_FORM);
-    loadClients();
+    setSaving(true);
+    setFormError("");
+    try {
+      const r = await fetch("/api/admin/clients", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(form),
+      });
+      const data = await r.json();
+      if (!r.ok) {
+        setFormError(data.error ?? "Could not create client");
+        return;
+      }
+      if (!data.username) throw Error();
+      closeCreate();
+      setReview({ username: data.username, password: form.password });
+      loadClients();
+    } catch {
+      setFormError("Could not confirm account creation. Check the client list before trying again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function handleDelete(id: number, username: string) {
@@ -249,7 +273,12 @@ export default function AdminClients() {
                     className="border-b border-border/50 hover:bg-muted/20 transition-colors"
                   >
                     <td className="px-4 py-2.5 font-medium text-foreground">
-                      {c.username}
+                      <Link
+                        href={`/admin/clients/${c.id}`}
+                        className="text-primary hover:underline"
+                      >
+                        {c.username}
+                      </Link>
                     </td>
                     <td className="px-4 py-2.5 text-muted-foreground">
                       {c.companyName ?? "—"}
@@ -333,6 +362,8 @@ export default function AdminClients() {
         </div>
       </div>
 
+      {review && <LoginReview login={review} onClose={setReview} />}
+
       {/* Create client modal */}
       {showForm && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
@@ -341,7 +372,7 @@ export default function AdminClients() {
               <h2 className="text-sm font-semibold text-foreground">
                 Create Client Account
               </h2>
-              <button onClick={() => setShowForm(false)}>
+              <button onClick={closeCreate} disabled={saving} aria-label="Close">
                 <X className="w-4 h-4 text-muted-foreground hover:text-foreground" />
               </button>
             </div>
@@ -355,30 +386,34 @@ export default function AdminClients() {
                 <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
                   Account Information
                 </p>
-                <div className="grid grid-cols-2 gap-3">
-                  {[
-                    { label: "Username *", key: "username", type: "text" },
-                    { label: "Password *", key: "password", type: "password" },
-                    { label: "Phone", key: "phone", type: "text" },
-                    { label: "Company Name", key: "companyName", type: "text" },
-                  ].map(({ label, key, type }) => (
-                    <div
-                      key={key}
-                      className="min-w-0"
-                    >
-                      <label className="block text-xs font-medium text-muted-foreground mb-1">
-                        {label}
-                      </label>
-                      <input
-                        type={type}
-                        value={(form as any)[key]}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, [key]: e.target.value }))
-                        }
-                        className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {(["username", "password", "phone", "companyName"] as const).map((key) =>
+                    key === "password" ? (
+                      <ClientPasswordField
+                        key={key}
+                        label="Password *"
+                        value={form.password}
+                        disabled={saving}
+                        onChange={(password) => setForm((f) => ({ ...f, password }))}
                       />
-                    </div>
-                  ))}
+                    ) : (
+                      <label key={key} className="min-w-0">
+                        <span className="block text-xs font-medium text-muted-foreground mb-1">
+                          { { username: "Username *", phone: "Phone", companyName: "Company Name" }[key] }
+                        </span>
+                        <input
+                          type="text"
+                          disabled={saving}
+                          autoComplete={key === "username" ? "off" : undefined}
+                          value={form[key]}
+                          onChange={(e) =>
+                            setForm((f) => ({ ...f, [key]: e.target.value }))
+                          }
+                          className="w-full bg-background border border-input rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50"
+                        />
+                      </label>
+                    ),
+                  )}
                   <div>
                     <label className="block text-xs font-medium text-muted-foreground mb-1">
                       SMS rate (₱/segment)
@@ -443,7 +478,8 @@ export default function AdminClients() {
             </div>
             <div className="flex gap-2 px-5 py-4 border-t border-border">
               <button
-                onClick={() => setShowForm(false)}
+                onClick={closeCreate}
+                disabled={saving}
                 className="flex-1 px-3 py-2 rounded border border-border text-xs text-muted-foreground hover:text-foreground transition-colors"
               >
                 Cancel
