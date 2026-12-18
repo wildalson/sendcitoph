@@ -24,6 +24,7 @@ import { statusText, reasonText } from "@workspace/api-zod/record-text";
 import { useLang } from "@/hooks/useLang";
 import { useAuth } from "@/hooks/useAuth";
 import { ReportTime } from "@/components/ReportTime";
+import CampaignList, { type CampaignRow } from "@/components/CampaignList";
 import { DeliveryNote } from "@/components/DeliveryNote";
 import { detectOperator } from "@/lib/ph-operators";
 import {
@@ -79,6 +80,7 @@ type RecordRow = {
 type History = {
   task: {
     id: number;
+    productId: number;
     name: string;
     status: string;
     totalRecipients: number;
@@ -156,6 +158,8 @@ const gatewayName = (p: Props, id: string) => {
   if (!g || !p.admin || g.id === "test") return g?.name ?? id;
   return g.clientLabel || `Gateway ${g.priority} · ${g.name}`;
 };
+const liveRecord = (r: RecordRow) =>
+  r.gateway !== "test" && r.sendResult !== "simulated";
 const successful = (r: RecordRow) =>
   r.sendResult === "accepted" || r.sendResult === "delivered";
 const charge = (r: RecordRow) =>
@@ -223,14 +227,6 @@ const reportColumns = {
     { width: 174, className: "identifier wide" },
     { width: 88, className: "number" },
     { width: 90 },
-  ],
-  campaigns: [
-    {},
-    { width: "14%" },
-    { width: "31%", className: "wide" },
-    { width: 96, className: "number" },
-    { width: 150, className: "number" },
-    { width: 126, className: "number" },
   ],
 };
 function Table({
@@ -625,20 +621,30 @@ export default function Studio() {
   }[page];
   return (
     <div className="studio">
-      <div className="row heading">
+      <div
+        className={
+          page === "campaigns" ? "row heading campaignHeading" : "row heading"
+        }
+      >
         <div>
-          <small>
-            {data.state.organization || data.clientName} &nbsp;/&nbsp;{" "}
-            {t(
-              adminView
-                ? "Operator console|运营控制台"
-                : "Client portal|客户门户",
-            )}
-          </small>
+          {(adminView || page !== "campaigns") && (
+            <small>
+              {data.state.organization || data.clientName} &nbsp;/&nbsp;{" "}
+              {t(
+                adminView
+                  ? "Operator console|运营控制台"
+                  : "Client portal|客户门户",
+              )}
+            </small>
+          )}
           <h1>{section ? t(section[1]) : t("Overview|概览")}</h1>
         </div>
         <div className="row">
-          <button title={t("Refresh|刷新")} onClick={() => query.refetch()}>
+          <button
+            title={t("Refresh|刷新")}
+            aria-label={t("Refresh|刷新")}
+            onClick={() => query.refetch()}
+          >
             <RefreshCw
               className={query.isFetching ? "animate-spin" : ""}
               size={16}
@@ -1337,25 +1343,10 @@ function Lists({
 function Campaigns(p: Props) {
   const { t, state } = p,
     automation = p.page === "flows";
-  const [tab, set] = useState(() =>
-    !automation &&
-    new URLSearchParams(window.location.search).get("status") === "scheduled"
-      ? 2
-      : 0,
-  );
-  const states = [
-    "All|全部",
-    "Draft|草稿",
-    "Scheduled|定时",
-    "Paused|暂停",
-    "Sending|发送中",
-    "Completed|完成",
-    "Failed|失败",
-    "Cancelled|已取消",
-  ];
   const notes = new Map<number, string>();
   const totals = new Map<number, { count: number; cost: number }>();
   for (const row of p.records) {
+    if (!liveRecord(row)) continue;
     const { taskId, failReason } = row;
     const total = totals.get(taskId) ?? { count: 0, cost: 0 };
     total.count += Number(successful(row));
@@ -1371,6 +1362,89 @@ function Campaigns(p: Props) {
           )
         : failReason,
     );
+  }
+  const workspaces = new Map(p.products.map(({ id, name }) => [id, name]));
+  const rows: CampaignRow[] = [];
+  if (!automation && !p.client) {
+    for (const draft of state.drafts) {
+      rows.push({
+        id: draft.id,
+        name: draft.name || t("Untitled draft|未命名草稿"),
+        workspace: workspaces.get(draft.product),
+        href: "/tasks/new?draft=" + draft.id,
+        status: "draft",
+        actions: (
+          <Remove
+            run={() =>
+              p.save({ drafts: state.drafts.filter((v) => v !== draft) })
+            }
+          />
+        ),
+      });
+    }
+  }
+  for (const { task, job } of p.history) {
+    if (automation && !job?.data.flow) continue;
+    const total = totals.get(task.id);
+    const scheduled = job && ["Scheduled", "Paused"].includes(job.status);
+    const simulated = job?.data.c.gateway === "test";
+    rows.push({
+      id: task.id,
+      name: task.name || t("Untitled broadcast|未命名群发任务"),
+      workspace: workspaces.get(task.productId),
+      href: p.client ? p.to("reports") : "/tasks/" + task.id,
+      status: (job?.status || task.status).toLowerCase(),
+      time: job?.due ?? task.createdAt,
+      recipients: task.totalRecipients,
+      simulated,
+      reason: job?.error || notes.get(task.id),
+      ...(p.reportsAllowed &&
+        !simulated && {
+          success: total?.count ?? 0,
+          failed: task.failedCount,
+          cost: total?.cost ?? 0,
+          held: scheduled ? job.unallocated : undefined,
+        }),
+      actions: scheduled && (
+        <div className="campaignActions">
+          <button
+            onClick={() =>
+              p.act(job.status === "Paused" ? "Resume" : "Pause", {
+                id: job.id,
+              })
+            }
+          >
+            {t(job.status === "Paused" ? "Resume|继续" : "Pause|暂停")}
+          </button>
+          <button
+            onClick={() =>
+              p.edit(
+                <Reschedule
+                  due={job.due}
+                  save={(due) => p.act("Reschedule", { id: job.id, due })}
+                />,
+              )
+            }
+          >
+            {t("Reschedule|修改发送时间")}
+          </button>
+          <button
+            onClick={() => {
+              if (
+                confirm(
+                  t(
+                    "Cancel this campaign and keep it in history?|取消此群发任务并保留历史记录？",
+                  ),
+                )
+              )
+                p.act("Cancel", { id: job.id });
+            }}
+          >
+            {t("Cancel|取消")}
+          </button>
+        </div>
+      ),
+    });
   }
   function workflow() {
     p.edit(
@@ -1479,111 +1553,12 @@ function Campaigns(p: Props) {
           />
           <h2>{t("Execution history|执行历史")}</h2>
         </>
-      ) : (
-        <Tabs items={states} value={tab} onChange={set} />
-      )}
-      {!automation &&
-        !p.client &&
-        (!tab || tab === 1) &&
-        state.drafts.map((d) => (
-          <article className="line" key={d.id}>
-            <b>{d.name}</b>
-            <Badge value="Draft" />
-            <Link href={"/tasks/new?draft=" + d.id}>
-              {t("Open draft →|打开草稿 →")}
-            </Link>
-            <Remove
-              run={() =>
-                p.save({ drafts: state.drafts.filter((v) => v !== d) })
-              }
-            />
-          </article>
-        ))}
-      {(tab !== 1 || !state.drafts.length || !!p.client) && (
-        <Table
-          report="campaigns"
-          headers={[
-            "Campaign|群发任务",
-            "Send time (PHT)|发送时间 (PHT)",
-            "Status|状态",
-            "Audience|人数",
-            "Success / failed|成功 / 失败",
-            "Cost|费用",
-          ]}
-          rows={p.history
-            .filter(({ task, job }) =>
-              automation
-                ? job?.data.flow
-                : !tab ||
-                  states[tab]
-                    .toLowerCase()
-                    .startsWith(
-                      (job?.status || task.status).toLowerCase() + "|",
-                    ),
-            )
-            .map(({ task, job }) => [
-              <Link href={p.client ? p.to("reports") : "/tasks/" + task.id}>
-                {task.name}
-                {job?.data.c.gateway === "test" && " · Sandbox"}
-              </Link>,
-              <ReportTime value={job?.due ?? task.createdAt} />,
-              <>
-                <Badge value={job?.status ?? task.status} />
-                <DeliveryNote reason={job?.error || notes.get(task.id)} />
-                {job && ["Scheduled", "Paused"].includes(job.status) && (
-                  <div className="campaignActions">
-                    <button
-                      onClick={() =>
-                        p.act(job.status === "Paused" ? "Resume" : "Pause", {
-                          id: job.id,
-                        })
-                      }
-                    >
-                      {t(
-                        job.status === "Paused" ? "Resume|继续" : "Pause|暂停",
-                      )}
-                    </button>
-                    <button
-                      onClick={() =>
-                        p.edit(
-                          <Reschedule
-                            due={job.due}
-                            save={(due) =>
-                              p.act("Reschedule", { id: job.id, due })
-                            }
-                          />,
-                        )
-                      }
-                    >
-                      {t("Reschedule|改期")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        if (
-                          confirm(
-                            t(
-                              "Cancel this campaign and keep it in history?|取消此活动并保留历史记录？",
-                            ),
-                          )
-                        )
-                          p.act("Cancel", { id: job.id });
-                      }}
-                    >
-                      {t("Cancel|取消")}
-                    </button>
-                  </div>
-                )}
-              </>,
-              task.totalRecipients,
-              (totals.get(task.id)?.count ?? 0) + " / " + task.failedCount,
-              money(
-                job && ["Scheduled", "Paused"].includes(job.status)
-                  ? job.unallocated
-                  : (totals.get(task.id)?.cost ?? 0),
-              ),
-            ])}
-        />
-      )}
+      ) : null}
+      <CampaignList
+        rows={rows}
+        summary={p.page === "campaigns" && p.reportsAllowed}
+        drafts={!p.client && !automation}
+      />
     </>
   );
 }
@@ -2016,9 +1991,7 @@ function Metrics({ entries }: { entries: [string, ReactNode][] }) {
 function Dashboard(p: Props) {
   const { state, t } = p;
   const [tab, set] = useState(p.reportsAllowed ? 0 : 1);
-  const rows = p.records.filter(
-    (r) => r.gateway !== "test" && r.sendResult !== "simulated",
-  );
+  const rows = p.records.filter(liveRecord);
   const labels = ["accepted", "submitted", "failed", "unknown"];
   const names = [
     "Successful sends|提交成功",
@@ -3034,9 +3007,7 @@ function GatewayTotals(p: Props) {
 }
 function Usage(p: Props) {
   const { t, state } = p;
-  const rows = p.records.filter(
-    (r) => r.gateway !== "test" && r.sendResult !== "simulated",
-  );
+  const rows = p.records.filter(liveRecord);
   const options = liveOptions(p);
   function add(invoice: boolean) {
     p.edit(
