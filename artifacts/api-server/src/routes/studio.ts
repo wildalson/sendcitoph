@@ -33,6 +33,7 @@ import {
 import { open, seal, digest } from "../lib/vault";
 import {
   assignGatewaySender,
+  checkGatewayLabel,
   GatewayError,
   providerRoute,
   readGateway,
@@ -688,6 +689,7 @@ router.post("/studio", async (req, res) => {
       admin ||
         ![
           "Gateway",
+          "RenameGateway",
           "DeleteGateway",
           "AssignSID",
           "Backup",
@@ -700,6 +702,7 @@ router.post("/studio", async (req, res) => {
         [
           "Save",
           "Gateway",
+          "RenameGateway",
           "DeleteGateway",
           "AssignSID",
           "Pause",
@@ -797,6 +800,27 @@ router.post("/studio", async (req, res) => {
                   JSON.stringify(w.state[k as keyof State]),
               )
               .join(", ");
+          break;
+        }
+        case "RenameGateway": {
+          const gateway = w.gateways.find(
+            (g) => g.id !== "test" && g.id === id,
+          );
+          check(gateway, "This gateway is no longer available.");
+          check(typeof name === "string", "Enter a gateway name.");
+          const label = checkGatewayLabel(w.gateways, gateway, name);
+          // Change only the client-facing label, even for legacy connection settings.
+          const [updated] = await tx
+            .update(connections)
+            .set({
+              data: sql`jsonb_set(${connections.data}, '{clientLabel}', to_jsonb(${label}::text))`,
+            })
+            .where(
+              and(eq(connections.id, gateway.id), eq(connections.owner, owner)),
+            )
+            .returning({ id: connections.id });
+          check(updated, "This gateway is no longer available.");
+          description = "Renamed gateway " + gateway.id;
           break;
         }
         case "AssignSID": {

@@ -363,6 +363,71 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       await expect(portal("one")).rejects.toThrow(/Insufficient/);
     });
 
+    it("lets only the admin rename an owned gateway without altering the connection or SID", async () => {
+      const { default: router } = await import("../routes/studio");
+      const f = await createFixture();
+      const other = await createFixture();
+      const id = randomUUID();
+      const admin = { id: -1, username: "operator", role: "admin" } as const;
+      const client = {
+        id: f.owner,
+        username: "client",
+        role: "client",
+      } as const;
+      const data = {
+        id,
+        name: "test.invalid:2775",
+        protocol: "SMPP",
+        host: "test.invalid",
+        port: 2775,
+        smppTls: true,
+        countries: "PH",
+        priority: 1,
+        rate: 0,
+        sender: "EXAMPLE",
+        enabled: true,
+      };
+      const row = { id, owner: f.owner, data, secret: "fixture-only" };
+      await db.insert(tables.connections).values(row);
+      const body = {
+        action: "RenameGateway",
+        id,
+        name: "  Main  ",
+        revision: 0,
+      };
+      const rename = (overrides: object = {}) =>
+        callRoute(router, "POST", "/studio", {
+          user: admin,
+          body: { ...body, client: f.owner, ...overrides },
+        });
+      expect(
+        (await callRoute(router, "POST", "/studio", { user: client, body }))
+          .status,
+      ).toBe(403);
+      expect((await rename({ client: other.owner })).status).toBe(400);
+      expect((await rename({ id: "test" })).status).toBe(400);
+      expect((await rename({ name: "a".repeat(49) })).status).toBe(400);
+      expect((await rename()).status).toBe(200);
+      expect((await rename({ name: "Stale" })).status).toBe(400);
+      const [saved] = await db
+        .select()
+        .from(tables.connections)
+        .where(eq(tables.connections.id, id));
+      expect(saved).toEqual({ ...row, data: { ...data, clientLabel: "Main" } });
+      const read = () => callRoute(router, "GET", "/studio", { user: client });
+      expect((await read()).body).toMatchObject({
+        gateways: expect.arrayContaining([
+          expect.objectContaining({ id, name: "Main", host: "" }),
+        ]),
+      });
+      expect((await rename({ revision: 1, name: "" })).status).toBe(200);
+      expect((await read()).body).toMatchObject({
+        gateways: expect.arrayContaining([
+          expect.objectContaining({ id, name: "Gateway 1" }),
+        ]),
+      });
+    });
+
     it("deletes only an admin-selected, settled gateway and retains its billing history", async () => {
       const { default: router } = await import("../routes/studio");
       const f = await createFixture();

@@ -218,6 +218,13 @@ async function readSheet(file: File) {
     .map((row) => row.map(String));
 }
 const reportColumns = {
+  gateways: [
+    { className: "wide" },
+    { width: 158 },
+    { width: 180 },
+    { width: 122 },
+    { width: 268, className: "wide" },
+  ],
   ledger: [
     { width: 116 },
     {},
@@ -580,8 +587,10 @@ export default function Studio() {
       return result;
     } catch (e: any) {
       notice(
-        action === "DeleteGateway"
-          ? t(deleteGatewayErrors[e.message] ?? e.message)
+        ["Gateway", "RenameGateway", "AssignSID", "DeleteGateway"].includes(
+          action,
+        )
+          ? t(gatewayErrors[e.message] ?? e.message)
           : e.message,
       );
       return false;
@@ -2244,6 +2253,50 @@ function liveOptions(p: Props): [string, string][] {
     .filter((g) => g.id !== "test")
     .map((g) => [g.id, gatewayName(p, g.id)]);
 }
+function GatewayNameField({ gateway }: { gateway?: Gateway }) {
+  const t = useText();
+  return (
+    <div>
+      <label>
+        {t("Gateway name|网关名称")}
+        <input
+          name="clientLabel"
+          autoComplete="off"
+          maxLength={48}
+          defaultValue={gateway?.clientLabel ?? ""}
+          placeholder={
+            gateway
+              ? `Gateway ${gateway.priority}`
+              : t("e.g. Smart & Globe|例如 Smart & Globe")
+          }
+          aria-describedby="gateway-name-hint"
+        />
+      </label>
+      <small id="gateway-name-hint" className="block mt-1.5">
+        {t(
+          "Clients see this name when sending SMS. Leave it blank for the default name.|客户发送短信时会看到此名称。留空则使用默认名称。",
+        )}
+      </small>
+    </div>
+  );
+}
+
+function RenameGateway({ p, gateway }: { p: Props; gateway: Gateway }) {
+  return (
+    <Editor
+      title="Rename gateway|重命名网关"
+      submit={({ clientLabel }) =>
+        p.act("RenameGateway", { id: gateway.id, name: clientLabel.trim() })
+      }
+    >
+      <small>
+        {p.clientName} · {gateway.name}
+      </small>
+      <GatewayNameField gateway={gateway} />
+    </Editor>
+  );
+}
+
 function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
   const { t } = p;
   const initialKind = gateway?.protocol === "SMPP" ? "SMPP" : "HTTP API";
@@ -2279,8 +2332,19 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           existing.protocol !== protocol ||
           existing.host !== host ||
           (smpp && (existing.port !== port || existing.smppTls !== !plain));
+        const clientLabel = values.clientLabel.trim();
+        const hasCredentials = values.key || values.password || values.app;
         if (
-          (changed || values.key || values.password || values.app) &&
+          gateway &&
+          !changed &&
+          !hasCredentials &&
+          clientLabel !== (gateway.clientLabel ?? "")
+        ) {
+          p.act("RenameGateway", { id: gateway.id, name: clientLabel });
+          return;
+        }
+        if (
+          (changed || hasCredentials) &&
           (!values.key.trim() || !values.password)
         ) {
           p.notice(
@@ -2295,6 +2359,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
         p.act("Gateway", {
           data: {
             id: gateway?.id ?? crypto.randomUUID(),
+            clientLabel,
             protocol,
             host,
             port,
@@ -2311,6 +2376,7 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
         });
       }}
     >
+      <GatewayNameField gateway={gateway} />
       <div className="line">
         <div
           className="sendOptions"
@@ -2520,15 +2586,7 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
       <small>
         {p.clientName} · {gateway.name}
       </small>
-      <label>
-        {t("Gateway name shown to client|客户看到的网关名称")}
-        <input
-          name="clientLabel"
-          maxLength={48}
-          defaultValue={gateway.clientLabel}
-          placeholder={`Gateway ${gateway.priority}`}
-        />
-      </label>
+      <GatewayNameField gateway={gateway} />
       <label>
         {t("Sender ID (SID)|发送方 ID（SID）")}
         <select
@@ -2591,7 +2649,9 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
   );
 }
 
-const deleteGatewayErrors: Record<string, string> = {
+const gatewayErrors: Record<string, string> = {
+  "Choose a different client gateway name.":
+    "This client already has a gateway with that name. Choose a different name.|该客户已有同名网关，请使用其他名称。",
   "Wait for sending to finish or cancel campaigns that use this gateway, including paused campaigns.":
     "Wait for active sends to finish. Cancel scheduled or paused campaigns using this gateway before deleting it.|请等待发送中的任务完成，并取消使用此网关的定时任务或已暂停的任务后再删除。",
   "Disable or reassign automations that use this gateway first.":
@@ -2807,7 +2867,7 @@ function Connections(p: Props) {
       <div className="line">
         <p>
           {t(
-            "Assign a Sender ID (SID) and a name for each client gateway. Leave the SID blank to use the aggregator default.|为每个客户网关分配发送方 ID 和名称。留空则使用聚合商默认发送方。",
+            "Click a gateway name to rename it for this client. Leave the SID blank to use the aggregator default.|点击网关名称即可重命名。发送方 ID 留空时，使用聚合商的默认发送方。",
           )}
         </p>
         {p.client && (
@@ -2823,6 +2883,7 @@ function Connections(p: Props) {
         </button>
       </div>
       <Table
+        report="gateways"
         headers={[
           "Gateway|网关",
           "Protocol|协议",
@@ -2835,7 +2896,20 @@ function Connections(p: Props) {
             g.name
           ) : (
             <div>
-              <b>{g.clientLabel || `Gateway ${g.priority}`}</b>
+              <button
+                className="gatewayName"
+                type="button"
+                title={t("Rename gateway|重命名网关")}
+                aria-label={
+                  t("Rename gateway|重命名网关") +
+                  " · " +
+                  (g.clientLabel || `Gateway ${g.priority}`)
+                }
+                onClick={() => p.edit(<RenameGateway p={p} gateway={g} />)}
+              >
+                <span>{g.clientLabel || `Gateway ${g.priority}`}</span>
+                <Pencil size={14} aria-hidden />
+              </button>
               <small className="block">{g.name}</small>
             </div>
           ),

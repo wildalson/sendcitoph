@@ -469,10 +469,44 @@ summary {
   min-height: 32px;
   padding: 5px 10px;
 }
+.studio td button.gatewayName {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 28px;
+  padding: 3px 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--accent);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.studio .gatewayName svg {
+  flex: none;
+}
+.studio .gatewayName:hover span {
+  text-decoration: underline;
+}
 .studio .row.gatewayActions {
   gap: 6px;
-  width: max-content;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+}
+@container (max-width: 960px) {
+  .studio [data-report="gateways"] tbody tr {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .studio [data-report="gateways"] td.wide {
+    grid-column: 1 / -1;
+  }
+}
+@container (max-width: 520px) {
+  .studio [data-report="gateways"] tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .studio [data-report="gateways"] td:nth-child(3) {
+    grid-area: 3 / 1 / auto / -1;
+  }
 }
 .studio button.deleteGateway {
   color: #b42318;

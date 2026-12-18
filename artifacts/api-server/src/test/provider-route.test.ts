@@ -27,6 +27,52 @@ const input = {
 
 describe("gateway editor", () => {
   it.each([
+    ["SMPP", "smpp.example.test,backup.example.test"],
+    ["HTTPS", "https://api.example.test/send"],
+  ])(
+    "saves the %s client name independently from the provider address",
+    (protocol, host) => {
+      const data = { ...input, protocol, host };
+      const first = providerRoute(
+        { ...data, clientLabel: "  Main route  " },
+        [],
+        true,
+      );
+      expect(first.clientLabel).toBe("Main route");
+      expect(first.name).toContain(".example.test");
+      const assigned = { ...first, sender: "Example" };
+      const edited = providerRoute(
+        { ...data, clientLabel: "备用通道" },
+        [assigned],
+        true,
+      );
+      expect(edited).toEqual({ ...assigned, clientLabel: "备用通道" });
+      expect(providerRoute(data, [edited], true)).toEqual(edited);
+      expect(
+        providerRoute({ ...data, clientLabel: " " }, [edited], true)
+          .clientLabel,
+      ).toBe("");
+    },
+  );
+
+  it("checks names against other custom and automatic names for this client", () => {
+    const first = providerRoute(input, [], true);
+    const second = { ...input, id: "00000000-0000-4000-8000-000000000002" };
+    for (const clientLabel of [" gateway 1 ", "Main"]) {
+      const created = {
+        ...first,
+        clientLabel: clientLabel === "Main" ? "MAIN" : "",
+      };
+      expect(() =>
+        providerRoute({ ...second, clientLabel }, [created], true),
+      ).toThrow(/different client gateway name/);
+    }
+    expect(() =>
+      providerRoute({ ...input, clientLabel: "a".repeat(49) }, [], true),
+    ).toThrow();
+  });
+
+  it.each([
     ["https://api.example.test/send, backup.test", "HTTPS", 443],
     ["192.0.2.10/messages,192.0.2.11", "HTTPS", 443],
     ["HTTP://api.example.test/send, backup.test", "HTTP", 80],

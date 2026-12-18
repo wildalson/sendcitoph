@@ -17,6 +17,7 @@ export { GatewayError };
 
 const settings = gatewaySchema.pick({
   id: true,
+  clientLabel: true,
   protocol: true,
   host: true,
   port: true,
@@ -109,6 +110,27 @@ export function verifyHost(g: Gateway) {
   return urls;
 }
 
+// Automatic names share the same client-visible namespace as custom ones.
+export function checkGatewayLabel(
+  routes: Gateway[],
+  gateway: Pick<Gateway, "id" | "priority">,
+  value: unknown,
+) {
+  const clientLabel = gatewaySchema.shape.clientLabel.parse(value);
+  const label = clientLabel || `Gateway ${gateway.priority}`;
+  if (
+    routes.some(
+      (other) =>
+        other.id !== "test" &&
+        other.id !== gateway.id &&
+        (other.clientLabel || `Gateway ${other.priority}`).toLowerCase() ===
+          label.toLowerCase(),
+    )
+  )
+    throw new GatewayError("Choose a different client gateway name.");
+  return clientLabel;
+}
+
 // Only the administrator can update a client label and assigned SID. The
 // gateway credentials and provider connection settings are left untouched.
 export function assignGatewaySender(
@@ -127,18 +149,11 @@ export function assignGatewaySender(
   if (typeof input.sender !== "string")
     throw new GatewayError("Choose a Sender ID or aggregator default.");
   const sender = input.sender.trim();
-  const clientLabel = gatewaySchema.shape.clientLabel.parse(input.clientLabel);
-  const label = clientLabel || `Gateway ${gateway.priority}`;
-  if (
-    routes.some(
-      (other) =>
-        other.id !== "test" &&
-        other.id !== gateway.id &&
-        (other.clientLabel || `Gateway ${other.priority}`).toLowerCase() ===
-          label.toLowerCase(),
-    )
-  )
-    throw new GatewayError("Choose a different client gateway name.");
+  const clientLabel = checkGatewayLabel(
+    routes,
+    gateway,
+    input.clientLabel ?? gateway.clientLabel,
+  );
   const today = new Date().toLocaleDateString("sv-SE", {
     timeZone: state.timezone,
   });
@@ -175,7 +190,7 @@ export function assignGatewaySender(
   };
 }
 
-// The operator enters connection details only. The client's retail price is
+// The operator sets the display name and connection details. The retail price is
 // stored on the account and never derived from the supplier route.
 export function providerRoute(
   input: unknown,
@@ -209,7 +224,7 @@ export function providerRoute(
     name: sameEndpoint
       ? previous.name
       : url.host + (urls.length > 1 ? " (+" + (urls.length - 1) + ")" : ""),
-    clientLabel: previous?.clientLabel,
+    clientLabel: values.clientLabel ?? previous?.clientLabel,
     countries: previous?.countries ?? "PH",
     priority:
       previous?.priority ??
@@ -227,6 +242,8 @@ export function providerRoute(
         : undefined,
     enabled: !sandboxOnly && values.enabled,
   });
+  if (!previous || g.clientLabel !== previous.clientLabel)
+    checkGatewayLabel(routes, g, g.clientLabel);
   // Recheck live endpoints at dispatch and receipt polling, including restored routes.
   if (g.enabled) verifyHost(g);
   return g;
