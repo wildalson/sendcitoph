@@ -37,7 +37,11 @@ import { sections, path, visibleToClient } from "@/components/StudioNav";
 import { api, useText } from "./login";
 import PasswordForm from "@/components/PasswordForm";
 import GatewayCredential from "@/components/GatewayCredential";
-import { recipientRows, sampleNumberCsv } from "@/lib/recipients";
+import {
+  readComposeNumbers,
+  recipientRows,
+  sampleNumberCsv,
+} from "@/lib/recipients";
 import {
   displaySendTime,
   futureSendTime,
@@ -821,8 +825,41 @@ function Compose(p: Props) {
   const { state, t } = p;
   const { user: account } = useAuth();
   const bulkAllowed = !!account && can(account, "sendBulkSms");
-  // Importing a column into the composer does not write to the address book.
-  const canLoadNumbers = bulkAllowed || p.uploadAllowed;
+  // Reading a local file fills the same field as pasting numbers. Audience
+  // imports and sending to multiple recipients have separate permissions.
+  const numberFile = useRef<HTMLInputElement>(null);
+  const [reading, setReading] = useState(false);
+  const [fileStatus, setFileStatus] = useState("");
+  const [fileError, setFileError] = useState("");
+  async function importNumbers(file: File) {
+    setFileError("");
+    setFileStatus("");
+    setReading(true);
+    try {
+      const numbers = await readComposeNumbers(file);
+      set((prev) => ({
+        ...prev,
+        numbers: [prev.numbers.trim(), numbers.join(", ")]
+          .filter(Boolean)
+          .join(", "),
+      }));
+      setFileStatus(
+        file.name +
+          " · " +
+          t("Unique numbers in file|文件中的不重复号码") +
+          " " +
+          numbers.length,
+      );
+    } catch (error) {
+      setFileError(
+        error instanceof Error
+          ? error.message
+          : t("Could not read this file.|无法读取此文件。"),
+      );
+    } finally {
+      setReading(false);
+    }
+  }
   const [, go] = useLocation();
   const params = new URLSearchParams(window.location.search);
   const draft = state.drafts.find((d) => d.id === params.get("draft"));
@@ -1121,7 +1158,12 @@ function Compose(p: Props) {
               aria-label={t("Mobile numbers|手机号")}
               aria-describedby="number-format"
               value={c.numbers}
-              onChange={(e) => update({ numbers: e.target.value })}
+              disabled={reading}
+              onChange={(e) => {
+                setFileStatus("");
+                setFileError("");
+                update({ numbers: e.target.value });
+              }}
             />
           </label>
           <div className="grid gap-2">
@@ -1131,52 +1173,42 @@ function Compose(p: Props) {
               )}
             </small>
             <div className="row">
-              {canLoadNumbers && (
-                <label className="btn cursor-pointer relative overflow-hidden focus-within:ring-2 focus-within:ring-primary">
-                  <Upload size={15} />
-                  {t("Import numbers|导入号码")}
-                  <input
-                    className="absolute inset-0 cursor-pointer opacity-0"
-                    type="file"
-                    accept=".csv,.xlsx,.xls"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = "";
-                      if (!file) return;
-                      try {
-                        const rows = recipientRows(await readSheet(file));
-                        set((prev) => ({
-                          ...prev,
-                          numbers: [
-                            prev.numbers.trim(),
-                            ...rows.map((r) => r.phone.trim()),
-                          ]
-                            .filter(Boolean)
-                            .join(", "),
-                        }));
-                        p.notice(
-                          t("Imported numbers|已导入号码") +
-                            " · " +
-                            rows.length,
-                        );
-                      } catch (error) {
-                        p.notice(
-                          error instanceof Error
-                            ? error.message
-                            : "Invalid spreadsheet",
-                        );
-                      }
-                    }}
-                  />
-                </label>
-              )}
+              <input
+                ref={numberFile}
+                type="file"
+                style={{ display: "none" }}
+                accept=".xlsx,.xls,.csv"
+                aria-label={t("Recipient file|收件人文件")}
+                onChange={(e) => {
+                  const file = e.currentTarget.files?.[0];
+                  e.currentTarget.value = "";
+                  if (file) void importNumbers(file);
+                }}
+              />
+              <button
+                type="button"
+                className="solid"
+                disabled={reading}
+                onClick={() => numberFile.current?.click()}
+              >
+                <Upload size={15} />
+                {reading
+                  ? t("Reading file…|正在读取文件…")
+                  : t("Upload Excel or CSV|上传 Excel 或 CSV")}
+              </button>
               <RecipientTemplate />
             </div>
             <small>
               {t(
-                "One number per row in column A. No header needed. Replace the sample numbers before uploading.|第一列每行一个号码，无需表头。上传前请替换示例号码。",
+                "Use .xlsx, .xls or .csv. Put one mobile number per row in column A of the first sheet. Imported numbers are added to this draft only.|支持 .xlsx、.xls 或 .csv。请在首个工作表的 A 列每行填写一个手机号。导入的号码仅添加到当前草稿。",
               )}
             </small>
+            {fileStatus && (
+              <small className="break-all" role="status">
+                {fileStatus}
+              </small>
+            )}
+            {fileError && <p role="alert">{fileError}</p>}
           </div>
           {result.excluded > 0 && (
             <small role="status">
@@ -1282,9 +1314,17 @@ function Compose(p: Props) {
             </div>
           )}
           {result.error && <small>{result.error}</small>}
+          {!bulkAllowed && messages.length > 1 && (
+            <small role="status">
+              {t(
+                "This account can send to one recipient at a time. Ask your admin to enable Bulk SMS to send to the full list.|此账户一次只能向一个号码发送。请联系管理员开通群发权限。",
+              )}
+            </small>
+          )}
           <button
             className="solid"
             disabled={
+              reading ||
               !!result.error ||
               (!bulkAllowed && messages.length > 1) ||
               !c.product ||
@@ -1304,7 +1344,7 @@ function Compose(p: Props) {
             )}
           </button>
           <button
-            disabled={characterCount(c.body) > SMS_CHARACTER_LIMIT}
+            disabled={reading || characterCount(c.body) > SMS_CHARACTER_LIMIT}
             onClick={async () => {
               if (
                 await p.save({
