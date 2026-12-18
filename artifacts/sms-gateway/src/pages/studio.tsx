@@ -36,6 +36,7 @@ import { can } from "@workspace/api-zod/permissions";
 import { sections, path, visibleToClient } from "@/components/StudioNav";
 import { api, useText } from "./login";
 import PasswordForm from "@/components/PasswordForm";
+import GatewayCredential from "@/components/GatewayCredential";
 import { recipientRows, sampleNumberCsv } from "@/lib/recipients";
 import {
   displaySendTime,
@@ -2314,6 +2315,14 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
       (existing?.smppTls === false &&
         existing.host === host &&
         existing.port === Number(portText)));
+  const savedGatewayId =
+    existing &&
+    existing.protocol === protocol &&
+    existing.host === host &&
+    (!smpp ||
+      (existing.port === Number(portText) && existing.smppTls === !plain))
+      ? existing.id
+      : undefined;
   return (
     <Editor
       title={gateway ? "Edit gateway|编辑网关" : "Add gateway|添加网关"}
@@ -2327,31 +2336,24 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           return;
         }
         const port = smpp ? Number(values.port) : undefined;
-        const changed =
-          !existing ||
-          existing.protocol !== protocol ||
-          existing.host !== host ||
-          (smpp && (existing.port !== port || existing.smppTls !== !plain));
         const clientLabel = values.clientLabel.trim();
+        const key = values.key?.trim() ?? "";
         const hasCredentials = values.key || values.password || values.app;
         if (
           gateway &&
-          !changed &&
+          savedGatewayId &&
           !hasCredentials &&
           clientLabel !== (gateway.clientLabel ?? "")
         ) {
           p.act("RenameGateway", { id: gateway.id, name: clientLabel });
           return;
         }
-        if (
-          (changed || hasCredentials) &&
-          (!values.key.trim() || !values.password)
-        ) {
+        if ((!savedGatewayId || hasCredentials) && (!key || !values.password)) {
           p.notice(
             t(
               smpp
                 ? "Enter the system ID and password together.|请同时输入系统 ID 和密码。"
-                : "Enter the API key and secret together.|请同时输入 API 密钥和密文。",
+                : "Enter the API key and secret together.|请同时输入 API Key 和 API Secret。",
             ),
           );
           return;
@@ -2366,9 +2368,9 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             smppTls: smpp ? !plain : undefined,
             enabled: gateway?.enabled ?? !p.sandboxOnly,
           },
-          credentials: values.key
+          credentials: key
             ? {
-                key: values.key.trim(),
+                key,
                 password: values.password,
                 app: values.app.trim(),
               }
@@ -2493,18 +2495,20 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
             )}
           </p>
         )}
-        <div className="pair">
-          <Field
-            label={smpp ? "System ID|系统 ID" : "API key|API 密钥"}
-            id="key"
-            type="password"
-            optional={!!existing}
+        <div className="pair" key={savedGatewayId ?? "new"}>
+          <GatewayCredential
+            field="key"
+            label={smpp ? "System ID|系统 ID" : "API key|API Key"}
+            gatewayId={savedGatewayId}
+            client={p.client}
+            revision={p.revision}
           />
-          <Field
-            label={smpp ? "Password|密码" : "API secret|API 密文"}
-            id="password"
-            type="password"
-            optional={!!existing}
+          <GatewayCredential
+            field="password"
+            label={smpp ? "Password|密码" : "API secret|API Secret"}
+            gatewayId={savedGatewayId}
+            client={p.client}
+            revision={p.revision}
           />
         </div>
         <Field
@@ -2516,10 +2520,10 @@ function GatewayEditor({ p, gateway }: { p: Props; gateway?: Gateway }) {
           id="app"
           optional
         />
-        {existing && (
+        {savedGatewayId && (
           <small>
             {t(
-              "Leave all credential fields blank to keep the saved login.|保留原凭据时，请将所有凭据字段留空。",
+              "Credentials are saved. Use the eye icons to view them or enter both values to replace them.|凭据已保存。点击眼睛图标可查看，如需更换请同时输入两项新凭据。",
             )}
           </small>
         )}

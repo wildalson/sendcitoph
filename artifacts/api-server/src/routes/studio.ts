@@ -674,6 +674,66 @@ async function automate(
       .values({ owner: user.id, action: flow.name + " · " + e.message });
   }
 }
+// Credential reads never enter the workspace payload or advance its revision.
+router.post("/studio/gateway-credential", async (req, res) => {
+  res.set("Cache-Control", "private, no-store");
+  const actor: User = (req as any).user;
+  if (actor.role !== "admin") {
+    res.status(403).json({ error: "Administrator access required." });
+    return;
+  }
+  const { client, id, field, revision } = req.body ?? {};
+  if (
+    !["string", "number"].includes(typeof client) ||
+    typeof id !== "string" ||
+    id === "test" ||
+    !Number.isSafeInteger(revision) ||
+    (field !== "key" && field !== "password")
+  ) {
+    res.status(400).json({ error: "Invalid gateway credential request." });
+    return;
+  }
+  const owner = await resolveOwner(actor, client);
+  const [route] = owner
+    ? await db
+        .select({
+          secret: connections.secret,
+          data: connections.data,
+          revision: studio.revision,
+        })
+        .from(connections)
+        .innerJoin(studio, eq(studio.owner, connections.owner))
+        .where(and(eq(connections.owner, owner.id), eq(connections.id, id)))
+    : [];
+  if (
+    !owner ||
+    !route ||
+    !["SMPP", "HTTPS", "HTTP"].includes(readGateway(route.data).protocol)
+  ) {
+    res.status(404).json({ error: "This gateway is no longer available." });
+    return;
+  }
+  if (route.revision !== revision) {
+    res.status(409).json({ error: "Workspace changed. Refresh and retry." });
+    return;
+  }
+  let value: unknown;
+  try {
+    value = open(route.secret)[field];
+  } catch {
+    // Never include vault errors or the encrypted payload in a response.
+  }
+  if (typeof value !== "string" || !value) {
+    res.status(409).json({ error: "Saved credential unavailable." });
+    return;
+  }
+  await db.insert(events).values({
+    owner: owner.id,
+    action: `Admin ${actor.username} · Viewed gateway ${id} · ${field}`,
+  });
+  res.json({ value });
+});
+
 router.post("/studio", async (req, res) => {
   const actor: User = (req as any).user;
   const admin = actor.role === "admin";

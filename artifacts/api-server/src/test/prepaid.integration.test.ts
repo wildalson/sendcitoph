@@ -363,6 +363,87 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       await expect(portal("one")).rejects.toThrow(/Insufficient/);
     });
 
+    it("reveals only the requested gateway field to an admin without changing the login or revision", async () => {
+      vi.stubEnv("ORBIT_VAULT_KEY", randomUUID());
+      const { default: router } = await import("../routes/studio");
+      const { seal } = await import("../lib/vault");
+      const f = await createFixture();
+      const other = await createFixture();
+      const admin = { id: -1, username: "operator", role: "admin" } as const;
+      const client = {
+        id: f.owner,
+        username: "client",
+        role: "client",
+      } as const;
+      const id = randomUUID();
+      const login = {
+        key: randomUUID(),
+        password: randomUUID(),
+        receipt: randomUUID(),
+        app: randomUUID(),
+      };
+      const secret = seal(login);
+      await db.insert(tables.connections).values({
+        id,
+        owner: f.owner,
+        secret,
+        data: {
+          id,
+          name: "api.example.test",
+          protocol: "HTTPS",
+          host: "api.example.test",
+          port: 443,
+          countries: "PH",
+          priority: 1,
+          rate: 0,
+          sender: "",
+          enabled: true,
+        },
+      });
+      const workspace = () =>
+        callRoute(router, "GET", "/studio", {
+          user: admin,
+          query: { client: String(f.owner) },
+        });
+      const before = await workspace();
+      expect(before.body).toMatchObject({ revision: 0 });
+      const body = { client: String(f.owner), id, field: "key", revision: 0 };
+      const path = "/studio/gateway-credential";
+      const reveal = (patch: object = {}) =>
+        callRoute(router, "POST", path, {
+          user: admin,
+          body: { ...body, ...patch },
+        });
+      expect(
+        (await callRoute(router, "POST", path, { user: client, body })).status,
+      ).toBe(403);
+      expect((await reveal({ client: other.owner })).status).toBe(404);
+      expect((await reveal({ id: randomUUID() })).status).toBe(404);
+      expect((await reveal({ revision: 1 })).status).toBe(409);
+      for (const field of ["receipt", "app", "constructor", ["password"]]) {
+        expect((await reveal({ field })).status).toBe(400);
+      }
+      for (const field of ["key", "password"] as const) {
+        expect(await reveal({ field })).toEqual({
+          status: 200,
+          body: { value: login[field] },
+        });
+      }
+      const after = await workspace();
+      expect(after.body).toMatchObject({
+        revision: 0,
+        audit: [expect.anything(), expect.anything()],
+      });
+      for (const value of [secret, ...Object.values(login)]) {
+        expect(JSON.stringify([before.body, after.body])).not.toContain(value);
+      }
+      const [stored] = await db
+        .select()
+        .from(tables.connections)
+        .where(eq(tables.connections.id, id));
+      expect(stored.secret).toBe(secret);
+    });
+
     it("lets only the admin rename an owned gateway without altering the connection or SID", async () => {
       const { default: router } = await import("../routes/studio");
       const f = await createFixture();

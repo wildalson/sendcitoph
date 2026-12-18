@@ -469,6 +469,35 @@ summary {
   min-height: 32px;
   padding: 5px 10px;
 }
+.studio .gatewayCredential > div {
+  position: relative;
+  margin-top: 6px;
+}
+.studio .gatewayCredential input:not([type="checkbox"]) {
+  padding-right: 44px;
+}
+.studio .gatewayCredential input::placeholder {
+  color: #655b78;
+  letter-spacing: 0.08em;
+  opacity: 1;
+}
+.studio .gatewayCredential button {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  min-height: 36px;
+  width: 36px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: #655b78;
+}
+.studio .gatewayCredential button:enabled:hover,
+.studio .gatewayCredential button[aria-pressed="true"] {
+  color: var(--accent);
+  background: #f3efff;
+}
 .studio td button.gatewayName {
   max-width: 100%;
   white-space: normal;
