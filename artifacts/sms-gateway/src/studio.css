@@ -469,6 +469,27 @@ summary {
   min-height: 32px;
   padding: 5px 10px;
 }
+.studio .row.gatewayActions {
+  gap: 6px;
+  width: max-content;
+  flex-wrap: nowrap;
+}
+.studio button.deleteGateway {
+  color: #b42318;
+  background: #fff;
+  border-color: #f3bbb5;
+}
+.studio button.deleteGateway:hover {
+  background: #fff1f0;
+}
+.studio button.confirmDelete {
+  color: #fff;
+  background: #b42318;
+  border-color: #b42318;
+}
+.studio button.confirmDelete:hover {
+  background: #921d14;
+}
 .studio .empty {
   padding: 48px;
   display: grid;

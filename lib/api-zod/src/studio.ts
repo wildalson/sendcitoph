@@ -172,6 +172,8 @@ export const stateSchema = z.object({
   organization: s.default(""),
   backupTime: s.regex(/^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/).default(""),
   hidden: z.array(s).default([]),
+  // Retain the client-facing label for historical charges, never the endpoint or login.
+  deletedGatewayLabels: z.record(z.uuid(), z.string().max(48)).default({}),
 });
 export type State = z.infer<typeof stateSchema>;
 export type Campaign = z.infer<typeof campaign>;

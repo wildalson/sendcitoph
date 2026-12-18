@@ -4,6 +4,7 @@ import { Link, Redirect, useParams, useLocation } from "wouter";
 import {
   ArrowUpRight,
   Pencil,
+  Trash2,
   RefreshCw,
   Plus,
   X,
@@ -148,8 +149,10 @@ const blank = (product = 0): Campaign => ({
   lists: [],
   consent: false,
 });
-const gatewayName = (p: Data, id: string) => {
+const gatewayName = (p: Props, id: string) => {
   const g = p.gateways.find((g) => g.id === id);
+  const deleted = p.state.deletedGatewayLabels?.[id];
+  if (!g && deleted) return deleted + p.t(" (deleted)|（已删除）");
   if (!g || !p.admin || g.id === "test") return g?.name ?? id;
   return g.clientLabel || `Gateway ${g.priority} · ${g.name}`;
 };
@@ -569,12 +572,22 @@ export default function Studio() {
       });
       if (!["Inspect", "Download"].includes(action)) {
         setModal(null);
-        notice(t("Changes saved|已保存"));
+        notice(
+          t(
+            action === "DeleteGateway"
+              ? "Gateway deleted|网关已删除"
+              : "Changes saved|已保存",
+          ),
+        );
         await cache.invalidateQueries();
       }
       return result;
     } catch (e: any) {
-      notice(e.message);
+      notice(
+        action === "DeleteGateway"
+          ? t(deleteGatewayErrors[e.message] ?? e.message)
+          : e.message,
+      );
       return false;
     } finally {
       setBusy(false);
@@ -2605,6 +2618,50 @@ function GatewaySID({ p, gateway }: { p: Props; gateway: Gateway }) {
   );
 }
 
+const deleteGatewayErrors: Record<string, string> = {
+  "Wait for sending to finish or cancel campaigns that use this gateway, including paused campaigns.":
+    "Wait for active sends to finish. Cancel scheduled or paused campaigns using this gateway before deleting it.|请等待发送中的任务完成，并取消使用此网关的定时任务或已暂停的任务后再删除。",
+  "Disable or reassign automations that use this gateway first.":
+    "Disable or reassign automations that use this gateway first.|请先停用使用此网关的自动化任务，或改用其他网关。",
+  "Resolve outstanding sends for this gateway first.":
+    "Resolve outstanding sends for this gateway first.|此网关仍有发送结果待确认的短信，请先完成对账。",
+  "Workspace changed. Refresh and retry.":
+    "Workspace changed. Refresh and retry.|工作区已更新，请刷新后重试。",
+  "This gateway is no longer available.":
+    "This gateway is no longer available.|此网关已不可用。",
+};
+
+function DeleteGateway({ p, gateway }: { p: Props; gateway: Gateway }) {
+  const { t } = p;
+  const label = gateway.clientLabel || `Gateway ${gateway.priority}`;
+  return (
+    <div className="stack">
+      <h2>{t("Delete gateway?|确认删除网关？")}</h2>
+      <p>
+        <strong>{label}</strong> · {p.clientName}
+        <small className="block">{gateway.name}</small>
+      </p>
+      <p>
+        {t(
+          "This removes the connection, its credentials, and its Sender ID and rate settings. Past messages, charges and invoices will stay in your reports.|删除后将移除此网关的连接、登录凭据、发送方 ID 及费率设置。历史短信、扣费记录和账单将保留。",
+        )}
+      </p>
+      <div className="row justify-end">
+        <button type="button" onClick={() => p.edit(null)}>
+          {t("Cancel|取消")}
+        </button>
+        <button
+          type="button"
+          className="deleteGateway confirmDelete"
+          onClick={() => p.act("DeleteGateway", { id: gateway.id })}
+        >
+          <Trash2 size={15} /> {t("Delete gateway|删除网关")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Connections(p: Props) {
   const { t, state } = p;
   const { user } = useAuth();
@@ -2798,7 +2855,7 @@ function Connections(p: Props) {
           "Protocol|协议",
           "SID|发送方 ID",
           "Status|状态",
-          "",
+          "Actions|操作",
         ]}
         rows={p.gateways.map((g) => [
           g.id === "test" ? (
@@ -2846,7 +2903,7 @@ function Connections(p: Props) {
             }
           />,
           ["SMPP", "HTTPS", "HTTP"].includes(g.protocol) && g.id !== "test" && (
-            <div className="row">
+            <div className="row gatewayActions">
               <button onClick={() => gateway(g)}>{t("Edit|编辑")}</button>
               {!p.sandboxOnly && (
                 <button
@@ -2855,6 +2912,20 @@ function Connections(p: Props) {
                   }
                 >
                   {t(g.enabled ? "Pause|暂停" : "Enable|启用")}
+                </button>
+              )}
+              {p.admin && (
+                <button
+                  type="button"
+                  className="deleteGateway"
+                  aria-label={
+                    t("Delete|删除") +
+                    " " +
+                    (g.clientLabel || `Gateway ${g.priority}`)
+                  }
+                  onClick={() => p.edit(<DeleteGateway p={p} gateway={g} />)}
+                >
+                  <Trash2 size={14} /> {t("Delete|删除")}
                 </button>
               )}
             </div>

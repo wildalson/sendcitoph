@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
+import { callRoute } from "./route-request";
 import {
   afterAll,
   afterEach,
@@ -360,6 +361,162 @@ describe.skipIf(process.env.SENDCITO_TEST_DB !== "1")(
       });
       expect(queued.ledger.map((b) => b.amount)).toEqual([rate, rate]);
       await expect(portal("one")).rejects.toThrow(/Insufficient/);
+    });
+
+    it("deletes only an admin-selected, settled gateway and retains its billing history", async () => {
+      const { default: router } = await import("../routes/studio");
+      const f = await createFixture();
+      const other = await createFixture();
+      const id = randomUUID();
+      const admin = { id: -1, username: "operator", role: "admin" } as const;
+      const client = {
+        id: f.owner,
+        username: "client",
+        role: "client",
+      } as const;
+      const data = {
+        id,
+        name: "test.invalid:2775",
+        clientLabel: "Primary",
+        protocol: "SMPP",
+        host: "test.invalid",
+        port: 2775,
+        countries: "PH",
+        priority: 1,
+        rate: 0,
+        sender: "",
+        enabled: true,
+      };
+      await db
+        .insert(tables.connections)
+        .values({ id, owner: f.owner, data, secret: "fixture-only" });
+      const invoice = {
+        gateway: id,
+        month: "2026-10",
+        segments: 1,
+        amount: 0.25,
+        reference: "REF",
+      };
+      const sender = {
+        name: "TEST",
+        status: "Approved",
+        countries: "PH",
+        expiry: "",
+        reference: "",
+        notes: "",
+      };
+      await db.insert(tables.studio).values({
+        owner: f.owner,
+        revision: 0,
+        data: {
+          senders: [
+            { ...sender, gateway: id },
+            { ...sender, gateway: "" },
+          ],
+          rates: [{ gateway: id, country: "PH", rate: 0.1 }],
+          invoices: [invoice],
+        },
+      });
+      const body = {
+        action: "DeleteGateway",
+        client: f.owner,
+        revision: 0,
+        id,
+      };
+      const remove = (overrides: object = {}) =>
+        callRoute(router, "POST", "/studio", {
+          user: admin,
+          body: { ...body, ...overrides },
+        });
+      expect(
+        (
+          await callRoute(router, "POST", "/studio", {
+            user: client,
+            body: { ...body, client: undefined },
+          })
+        ).status,
+      ).toBe(403);
+      expect((await remove({ client: other.owner })).status).toBe(400);
+      expect((await remove({ id: "test" })).status).toBe(400);
+      expect((await remove({ revision: 1 })).status).toBe(400);
+      for (const [status, gateway] of [
+        ["Paused", id],
+        ["Scheduled", id],
+        ["Sending", "priority"],
+        ["Scheduled", "priority"],
+      ]) {
+        await db
+          .update(tables.jobs)
+          .set({ status, data: { c: { gateway } } })
+          .where(eq(tables.jobs.id, f.job));
+        expect((await remove()).body).toMatchObject({
+          error: expect.stringContaining("campaigns"),
+        });
+      }
+      await db
+        .update(tables.jobs)
+        .set({ status: "Completed" })
+        .where(eq(tables.jobs.id, f.job));
+      const [record] = await db
+        .insert(tables.messageRecordsTable)
+        .values({
+          taskId: f.task,
+          productId: f.product,
+          recipient: "+12025550100",
+          messageId: randomUUID(),
+          sendResult: "submitted",
+        })
+        .returning();
+      await db
+        .insert(tables.details)
+        .values({
+          record: record.id,
+          gateway: id,
+          content: "Test",
+          sender: "",
+          estimate: "0",
+        });
+      for (const [sendResult, inFlight] of [
+        ["submitted", false],
+        ["unknown", false],
+        ["accepted", true],
+      ] as const) {
+        await db
+          .update(tables.messageRecordsTable)
+          .set({ sendResult, inFlight })
+          .where(eq(tables.messageRecordsTable.id, record.id));
+        expect((await remove()).body).toMatchObject({
+          error: expect.stringContaining("outstanding"),
+        });
+      }
+      await db
+        .update(tables.messageRecordsTable)
+        .set({ sendResult: "accepted", inFlight: false })
+        .where(eq(tables.messageRecordsTable.id, record.id));
+      const before = await snapshot(f);
+      expect((await remove()).body).toEqual({ ok: true });
+      const after = await snapshot(f);
+      expect(after.wallet).toEqual(before.wallet);
+      expect(after.messages).toEqual(before.messages);
+      expect(after.audit).toHaveLength(1);
+      expect(
+        await db
+          .select()
+          .from(tables.connections)
+          .where(eq(tables.connections.id, id)),
+      ).toHaveLength(0);
+      const [row] = await db
+        .select()
+        .from(tables.studio)
+        .where(eq(tables.studio.owner, f.owner));
+      expect(row.revision).toBe(1);
+      expect(row.data).toMatchObject({
+        deletedGatewayLabels: { [id]: "Primary" },
+        senders: [{ ...sender, gateway: "" }],
+        rates: [],
+        invoices: [invoice],
+      });
+      expect((await remove({ revision: 1 })).status).toBe(400);
     });
 
     const pay = (f: Fixture) =>

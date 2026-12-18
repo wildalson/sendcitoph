@@ -8,6 +8,7 @@ export function callRoute(
   path: string,
   options: {
     body?: unknown;
+    user?: { id: number; username: string; role: "client" | "admin" };
     token?: string;
     query?: Record<string, string>;
   } = {},
@@ -18,6 +19,7 @@ export function callRoute(
     ip: "192.0.2.1",
     headers: options.token ? { authorization: "Bearer " + options.token } : {},
     body: options.body,
+    user: options.user,
     query: options.query ?? {},
     app: { locals: {} },
   } as unknown as Request;

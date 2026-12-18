@@ -139,6 +139,77 @@ async function workspace(tx: Tx, user: User) {
   };
 }
 type Workspace = Awaited<ReturnType<typeof workspace>>;
+
+// Dispatch takes a shared lock while recording the selected route. Wait for that
+// write, then check for unsettled attempts in a fresh READ COMMITTED snapshot.
+async function lockSettledGateway(tx: Tx, owner: number, id: string) {
+  const [route] = await tx
+    .select({ id: connections.id })
+    .from(connections)
+    .where(and(eq(connections.id, id), eq(connections.owner, owner)))
+    .for("update");
+  check(route, "This gateway is no longer available.");
+  const [pending] = await tx
+    .select({ id: details.record })
+    .from(details)
+    .innerJoin(messageRecordsTable, eq(messageRecordsTable.id, details.record))
+    .where(
+      and(
+        eq(details.gateway, id),
+        sql`(${messageRecordsTable.inFlight} or ${messageRecordsTable.sendResult} in ('submitted','unknown'))`,
+      ),
+    )
+    .limit(1);
+  check(!pending, "Resolve outstanding sends for this gateway first.");
+}
+
+async function deleteGateway(tx: Tx, owner: number, w: Workspace, id: unknown) {
+  const route = w.gateways.find((g) => g.id === id && g.id !== "test");
+  check(route, "This gateway is no longer available.");
+  const lastActive =
+    route.enabled &&
+    !w.gateways.some((g) => g.enabled && g.id !== route.id && g.id !== "test");
+  // Keep pinned drafts unavailable until the user explicitly picks a new route.
+  // Never silently reroute a scheduled or paused campaign.
+  const [queued] = await tx
+    .select({ id: jobs.id })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.owner, owner),
+        inArray(jobs.status, ["Scheduled", "Paused", "Sending"]),
+        sql`(${jobs.data}->'c'->>'gateway' = ${route.id}
+        or (${jobs.data}->'c'->>'gateway' in ('priority','cheapest','account','')
+          and (${lastActive} or (${route.enabled} and ${jobs.status} = 'Sending'))))`,
+      ),
+    )
+    .limit(1);
+  check(
+    !queued,
+    "Wait for sending to finish or cancel campaigns that use this gateway, including paused campaigns.",
+  );
+  const { state } = w;
+  check(
+    !state.flows.some(
+      (f) =>
+        f.enabled &&
+        (f.gateway === route.id ||
+          (lastActive &&
+            ["priority", "cheapest", "account", ""].includes(f.gateway))),
+    ),
+    "Disable or reassign automations that use this gateway first.",
+  );
+  await lockSettledGateway(tx, owner, route.id);
+  await tx
+    .delete(connections)
+    .where(and(eq(connections.id, route.id), eq(connections.owner, owner)));
+  const label = route.clientLabel || `Gateway ${route.priority}`;
+  state.deletedGatewayLabels[route.id] = label;
+  state.senders = state.senders.filter((s) => s.gateway !== route.id);
+  state.rates = state.rates.filter((r) => r.gateway !== route.id);
+  return `Deleted gateway ${label} (${route.id})`;
+}
+
 async function ledger(tx: Tx, w: Workspace) {
   const rows = await tx
     .select({
@@ -615,15 +686,21 @@ router.post("/studio", async (req, res) => {
     const owner = user.id;
     requireAccess(
       admin ||
-        !["Gateway", "AssignSID", "Backup", "Restore", "Inspect"].includes(
-          action,
-        ),
+        ![
+          "Gateway",
+          "DeleteGateway",
+          "AssignSID",
+          "Backup",
+          "Restore",
+          "Inspect",
+        ].includes(action),
     );
     requireAccess(
       client === undefined ||
         [
           "Save",
           "Gateway",
+          "DeleteGateway",
           "AssignSID",
           "Pause",
           "Resume",
@@ -644,6 +721,7 @@ router.post("/studio", async (req, res) => {
       switch (action) {
         case "Save": {
           state = stateSchema.parse(data);
+          state.deletedGatewayLabels = w.state.deletedGatewayLabels;
           // Keep historical tickets intact when saving other workspace settings.
           state.tickets = w.state.tickets;
           if (!admin) {
@@ -743,8 +821,16 @@ router.post("/studio", async (req, res) => {
             (gateway.sender || "aggregator default");
           break;
         }
+        case "DeleteGateway": {
+          description = await deleteGateway(tx, owner, w, id);
+          break;
+        }
         case "Gateway": {
           const g = providerRoute(data, w.gateways, sandboxOnly);
+          check(
+            !state.deletedGatewayLabels[g.id],
+            "This gateway is no longer available.",
+          );
           const existing = w.saved.find((x) => x.id === g.id);
           const credentials = req.body.credentials;
           if (credentials)
@@ -787,33 +873,7 @@ router.post("/studio", async (req, res) => {
               previous.port !== g.port ||
               Boolean(previous.smppTls) !== Boolean(g.smppTls)
             ) {
-              // Wait for an in-progress supplier attempt to finish recording its route.
-              // READ COMMITTED then takes a fresh snapshot for the pending check.
-              await tx
-                .select({ id: connections.id })
-                .from(connections)
-                .where(
-                  and(eq(connections.id, g.id), eq(connections.owner, owner)),
-                )
-                .for("update");
-              const [pending] = await tx
-                .select({ id: details.record })
-                .from(details)
-                .innerJoin(
-                  messageRecordsTable,
-                  eq(messageRecordsTable.id, details.record),
-                )
-                .where(
-                  and(
-                    eq(details.gateway, g.id),
-                    sql`(${messageRecordsTable.inFlight} or ${messageRecordsTable.sendResult} in ('submitted','unknown'))`,
-                  ),
-                )
-                .limit(1);
-              check(
-                !pending,
-                "This route has outstanding sends. Create a new route and keep this one for receipts.",
-              );
+              await lockSettledGateway(tx, owner, g.id);
             }
             check(
               credentials ||
